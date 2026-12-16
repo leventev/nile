@@ -6,13 +6,16 @@ const log = std.log.scoped(.riscv64);
 
 pub const ThreadState = extern struct {
     /// The number of general purpose registers.
-    pub const gpr_count = 32;
+    pub const total_gpr_count = 32;
 
-    /// The number of general purpose registers excluding x0, which is always 0.
-    pub const saved_gpr_count = gpr_count - 1;
+    /// The number of general purpose registers excluding x0 (which is always 0).
+    pub const used_gpr_count = total_gpr_count - 1;
 
-    /// General purpose registers excluding x0, which is always 0.
-    gprs: [saved_gpr_count]u64,
+    /// The number of registers saved in switchThread besides pc and sp.
+    pub const switch_thread_saved_count = 12;
+
+    /// General purpose registers excluding x0 (which is always 0).
+    gprs: [used_gpr_count]u64,
 
     sscratch: u64,
 
@@ -26,7 +29,7 @@ pub const ThreadState = extern struct {
     trap_value: u64,
 
     /// Trap cause
-    trap_cause: u64,
+    trap_cause: trap.TrapCause,
 
     pub const return_addr = 0;
     pub const stack_ptr = 1;
@@ -76,7 +79,7 @@ pub const ThreadState = extern struct {
     const alternative_names = [_][]const u8{"zr"} ++ saved_alternative_names;
 
     pub fn printGPR(writer: *std.Io.Writer, idx: usize, value: usize) !void {
-        std.debug.assert(idx < gpr_count);
+        std.debug.assert(idx < total_gpr_count);
 
         const name = alternative_names[idx];
         var name_total_len = 2 + name.len;

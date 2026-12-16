@@ -72,7 +72,7 @@ pub fn build(b: *std.Build) !void {
 
         const user_exe_install = b.addInstallArtifact(user_exe, .{
             .dest_dir = .{
-                .override = .{ .custom = "../root" },
+                .override = .{ .custom = "../root/bin" },
             },
         });
         build_image_step.dependOn(&user_exe_install.step);
@@ -118,8 +118,7 @@ pub fn build(b: *std.Build) !void {
         "-d",       "guest_errors",
         "-device",  "virtio-keyboard",
 
-        // "-d",
-        // "int",
+        "-d",       "int",
         // "-s",       "-S",
     });
     qemu.step.dependOn(b.getInstallStep());

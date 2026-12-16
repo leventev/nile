@@ -33,20 +33,12 @@ pub const ThreadState = switch (target) {
     Arch.riscv64 => riscv64.ThreadState,
 };
 
-pub const forceScheduleNextThread = switch (target) {
-    Arch.riscv64 => riscv64.forceSchedule,
+pub const setupNewGeneralKernelThread = switch (target) {
+    Arch.riscv64 => riscv64.setupNewGeneralKernelThread,
 };
 
-pub const setupSoftInterruptThread = switch (target) {
-    Arch.riscv64 => riscv64.setupSoftInterruptThread,
-};
-
-pub const setupNewGeneralThread = switch (target) {
-    Arch.riscv64 => riscv64.setupNewGeneralThread,
-};
-
-pub const setupInitialStack = switch (target) {
-    Arch.riscv64 => riscv64.setupInitialStack,
+pub const setupNewGeneralUserThread = switch (target) {
+    Arch.riscv64 => riscv64.setupNewGeneralUserThread,
 };
 
 pub const mapRegion = switch (target) {
@@ -77,6 +69,10 @@ pub const switchAddressSpace = switch (target) {
     Arch.riscv64 => riscv64.switchAddressSpace,
 };
 
+pub const switchThread = switch (target) {
+    Arch.riscv64 => riscv64.switchThread,
+};
+
 pub const PrintThreadStateOptions = struct {
     general_purpose: bool = true,
     status: bool = true,
@@ -88,11 +84,23 @@ pub const printThreadState = switch (target) {
     Arch.riscv64 => riscv64.printThreadState,
 };
 
-pub const setTrapValues = switch (target) {
-    Arch.riscv64 => riscv64.setTrapValues,
+pub const enterSoftIrq = switch (target) {
+    Arch.riscv64 => riscv64.enterSoftIrq,
 };
 
 // TODO: better way to abstract clocks
 pub const clock_source = switch (target) {
     Arch.riscv64 => riscv64.clock_source,
+};
+
+pub const user_thread_default_status = switch (target) {
+    Arch.riscv64 => riscv64.thread_default_status,
+};
+
+pub const kernel_thread_default_status = switch (target) {
+    Arch.riscv64 => riscv64.thread_default_status,
+};
+
+pub const soft_irq_thread_default_status = switch (target) {
+    Arch.riscv64 => riscv64.thread_default_status,
 };

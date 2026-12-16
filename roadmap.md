@@ -17,10 +17,15 @@ Do these in any kind of order.
 - [ ] Shell language
 - [ ] Disk drivers
 - [ ] FS drivers
-- [ ] Framebuffer
-- [ ] open syscall
-- [ ] read syscall
-- [ ] write syscall
+- [/] Framebuffer
+- [/] open syscall
+- [/] read syscall
+- [/] write syscall
 - [ ] close syscall
 - [ ] shell
-- [ ] set up zig to cross compile
+- [X] set up zig to cross compile
+- [/] PCI
+- [/] virtio-gpu
+- [X] text rendering
+- [ ] USB
+

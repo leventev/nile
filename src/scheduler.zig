@@ -27,13 +27,10 @@ pub const Error = error{
     out_of_memory,
 };
 
-pub const Thread = extern struct {
-    /// Used by trap entry code.
-    kernel_stack_pointer: mm.VirtualAddress,
-
-    /// Used by trap entry code.
-    user_stack_pointer: mm.VirtualAddress,
-
+// TODO: possibly make Thread an extern struct too so a pointer to thread_info could be coerced
+// into a Thread pointer
+pub const Thread = struct {
+    thread_info: ThreadInfo,
     /// Start of the kernel stack.
     kernel_stack_top: mm.VirtualAddress,
 
@@ -45,10 +42,30 @@ pub const Thread = extern struct {
     ///
     scheduler_list_next: ?*Thread,
 
-    kernel_state: ?*arch.ThreadState,
-
     /// The type/purpose of the thread.
     purpose: Purpose,
+
+    pub const ThreadInfo = extern struct {
+        /// Used by trap entry code.
+        kernel_stack_pointer: mm.VirtualAddress,
+
+        /// Used by trap entry code.
+        user_stack_pointer: mm.VirtualAddress,
+
+        /// Buffer for registers saved in switchThread.
+        switch_thread_buffer: extern struct {
+            /// Return address (where switchThread was called from).
+            pc: mm.VirtualAddress,
+
+            /// Stack pointer.
+            sp: mm.VirtualAddress,
+
+            status: usize,
+
+            /// Callee saved registers.
+            saved_registers: [ThreadState.switch_thread_saved_count]usize,
+        },
+    };
 
     pub const Id = enum(usize) {
         _,
@@ -56,42 +73,37 @@ pub const Thread = extern struct {
     };
 
     pub const Purpose = union(enum) {
-        /// General purpose thread.
-        general: General,
+        general_user: GeneralUser,
+        general_kernel: GeneralKernel,
 
         /// A soft interrupt handler is scheduled by the actual interrupt handler.
         soft_interrupt: SoftInterruptHandler,
     };
 
-    pub const General = struct {
-        /// Whether the thread is a user or kernel thread.
-        user: ?UserThread,
-
+    pub const GeneralUser = struct {
         process_list_next: ?*Thread,
 
         /// Which process the thread belongs to.
         owner_process: *Process,
-
-        pub const UserThread = struct {
-            thread_state: ?*arch.ThreadState,
-        };
     };
+
+    pub const GeneralKernel = struct {};
 
     pub const SoftInterruptHandler = struct {
         dev: *device.Device,
         callback: *const fn (dev: *device.Device) void,
 
-        // TODO: run again?
-
-        /// Whether the thread is already queued. Since a driver or drivers could try to queue
-        /// the soft interrupt handler multiple times we would need to traverse the running threads
-        /// to avoid adding it to the list again.
-        state: enum(u2) {
-            unqueued,
-            queued,
-            done,
-        },
+        queued: bool,
+        running: bool,
     };
+
+    /// Allocate space on the kernel stack for a ThreadState struct. This is only called when
+    /// a Thread is initialized.
+    pub fn allocateInitialThreadState(self: *Thread) *ThreadState {
+        const kernel_stack_bottom = self.kernel_stack_top.add(self.kernel_stack_size);
+        self.thread_info.kernel_stack_pointer = kernel_stack_bottom.sub(@sizeOf(ThreadState));
+        return self.thread_info.kernel_stack_pointer.asPtr(*ThreadState);
+    }
 };
 
 pub fn queueSoftInterruptHandler(thread: *Thread) void {
@@ -100,11 +112,10 @@ pub fn queueSoftInterruptHandler(thread: *Thread) void {
 
     std.debug.assert(thread.purpose == .soft_interrupt);
 
-    if (thread.purpose.soft_interrupt.state == .queued) return;
+    if (thread.purpose.soft_interrupt.queued) return;
+    thread.purpose.soft_interrupt.queued = true;
 
-    arch.setupSoftInterruptThread(thread);
-
-    thread.purpose.soft_interrupt.state = .queued;
+    if (thread.purpose.soft_interrupt.running) return;
     appendRunningThreadLocked(thread);
 }
 
@@ -152,7 +163,8 @@ pub fn newSoftInterruptHandler(
         .soft_interrupt = .{
             .callback = callback,
             .dev = dev,
-            .state = .unqueued,
+            .queued = false,
+            .running = false,
         },
     };
 
@@ -160,7 +172,7 @@ pub fn newSoftInterruptHandler(
     const stack_top = buddy_allocator.allocBlock(stack_size_order) catch return error.out_of_memory;
     thread.kernel_stack_top = mm.physicalToVirtual(stack_top.physical());
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
-    thread.kernel_state = null;
+    thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
 
     const callback_addr = @intFromPtr(callback);
 
@@ -177,7 +189,7 @@ pub fn newSoftInterruptHandler(
 }
 
 /// Create a new kernel thread
-pub fn newKernelThread(entry_point_fn: *const fn () void, owner_process: *Process) Error!*Thread {
+pub fn newKernelThread(entry_point_fn: *const fn () void) Error!*Thread {
     const thread_id = blk: {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
@@ -188,33 +200,17 @@ pub fn newKernelThread(entry_point_fn: *const fn () void, owner_process: *Proces
     thread.id = thread_id;
 
     thread.purpose = .{
-        .general = .{
-            .user = null,
-            .owner_process = owner_process,
-            .process_list_next = null,
-            .current_state = .kernelspace,
-            .previous_states = .{
-                .depth = 0,
-                .buffer = @splat(undefined),
-            },
-        },
+        .general_kernel = .{},
     };
-
-    // TODO: process lock
-    var next_ptr = &owner_process.associated_threads;
-    while (next_ptr.*) |added_thread| {
-        next_ptr = &added_thread.purpose.general.process_list_next;
-    }
-    next_ptr.* = thread;
 
     const kernel_stack_top = buddy_allocator.allocBlock(stack_size_order) catch
         return error.out_of_memory;
     thread.kernel_stack_top = mm.physicalToVirtual(kernel_stack_top.physical());
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
-    thread.kernel_state = null;
+    thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
 
     const entry_point: mm.VirtualAddress = .fromInt(@intFromPtr(entry_point_fn));
-    arch.setupNewGeneralThread(thread, null, entry_point);
+    arch.setupNewGeneralKernelThread(thread, entry_point);
     {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
@@ -237,6 +233,7 @@ pub fn newUserThread(
     entry_point_addr: usize,
     user_stack_bottom_addr: usize,
     owner_process: *Process,
+    arguments_array_size: ?usize,
 ) Error!*Thread {
     const thread_id = blk: {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
@@ -249,30 +246,29 @@ pub fn newUserThread(
 
     const stack_top = buddy_allocator.allocBlock(stack_size_order) catch return error.out_of_memory;
     thread.kernel_stack_top = mm.physicalToVirtual(stack_top.physical());
+    thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
+    thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
 
     thread.purpose = .{
-        .general = .{
+        .general_user = .{
             .owner_process = owner_process,
-            .user = .{
-                .thread_state = null,
-            },
             .process_list_next = null,
-            .current_state = .userspace,
-            .previous_states = .{
-                .depth = 0,
-                .buffer = undefined,
-            },
         },
     };
 
     // TODO: process lock
     var next_ptr = &owner_process.associated_threads;
     while (next_ptr.*) |added_thread| {
-        next_ptr = &added_thread.purpose.general.process_list_next;
+        next_ptr = &added_thread.purpose.general_user.process_list_next;
     }
     next_ptr.* = thread;
 
-    arch.setupNewGeneralThread(thread, .fromInt(user_stack_bottom_addr), .fromInt(entry_point_addr));
+    arch.setupNewGeneralUserThread(
+        thread,
+        .fromInt(entry_point_addr),
+        .fromInt(user_stack_bottom_addr),
+        arguments_array_size,
+    );
     {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
@@ -322,28 +318,71 @@ pub fn dumpRunningThreads() void {
     }
 }
 
-pub fn scheduleNextThread() void {
+pub export fn finishSoftIrq() void {
+    std.log.debug("finish soft irq", .{});
     const interrupts_enabled = scheduler_lock.lockInterrupt();
-    defer scheduler_lock.unlockInterrupt(interrupts_enabled);
+    const current_thread = getCurrentThread();
+    switch (current_thread.purpose) {
+        .soft_interrupt => |*soft_int| {
+            soft_int.running = false;
+        },
+        else => unreachable,
+    }
+    scheduler_lock.unlockInterrupt(interrupts_enabled);
+
+    scheduleNextThread();
+}
+
+/// Force schedule
+pub fn scheduleNextThread() void {
+    std.log.debug("sched", .{});
+    // TODO: locking here needs to be better
+    const interrupts_enabled = scheduler_lock.lockInterrupt();
 
     const prev_thread = popCurrentThreadLocked();
     switch (prev_thread.purpose) {
         .soft_interrupt => |*soft_int| {
-            if (soft_int.state == .queued) {
+            if (soft_int.running or soft_int.queued) {
+                soft_int.queued = false;
                 appendRunningThreadLocked(prev_thread);
-            } else {
-                soft_int.state = .unqueued;
             }
         },
-        .general => {
+        .general_user, .general_kernel => {
             appendRunningThreadLocked(prev_thread);
         },
     }
 
+    const next_thread = getCurrentThread();
+    scheduler_lock.unlockInterrupt(interrupts_enabled);
+
     if (config.debug_scheduler) {
-        const next_thread = getCurrentThread();
         log.debug("schedule next thread: TID {}", .{@intFromEnum(next_thread.id)});
     }
+
+    switch (next_thread.purpose) {
+        .general_user => |user| {
+            // TODO: check if its already the same one
+            arch.switchAddressSpace(user.owner_process.root_page_table);
+        },
+        .soft_interrupt => |*soft_int| {
+            if (!soft_int.running) {
+                next_thread.thread_info.switch_thread_buffer = .{
+                    .pc = .fromInt(@intFromPtr(&arch.enterSoftIrq)),
+                    .sp = next_thread.kernel_stack_top.add(next_thread.kernel_stack_size),
+                    .status = @as(usize, @bitCast(arch.soft_irq_thread_default_status)),
+                    .saved_registers = [2]usize{
+                        @intFromPtr(soft_int.callback),
+                        @intFromPtr(soft_int.dev),
+                    } ++ @as([ThreadState.switch_thread_saved_count - 2]usize, @splat(0)),
+                };
+                soft_int.running = true;
+                soft_int.queued = false;
+            }
+        },
+        else => {},
+    }
+
+    _ = arch.switchThread(&prev_thread.thread_info, &next_thread.thread_info);
 }
 
 /// Sets
@@ -352,19 +391,6 @@ pub fn forceScheduleNextThread() void {
     std.log.debug("force schedule", .{});
 
     scheduleNextThread();
-    const next_thread = getCurrentThread();
-
-    if (next_thread.purpose == .general) {
-        const general_thread = &next_thread.purpose.general;
-        std.log.debug("previous states: {any}", .{
-            next_thread.purpose.general.previous_states.buffer[0..next_thread.purpose.general.previous_states.depth],
-        });
-        general_thread.current_state = general_thread.previous_states.pop();
-        std.log.debug("current state: {}", .{
-            next_thread.purpose.general.current_state,
-        });
-    }
-    arch.setTrapValues(next_thread, true);
 }
 
 pub fn destroyProcessThreads(process: *Process) void {
@@ -372,7 +398,7 @@ pub fn destroyProcessThreads(process: *Process) void {
     defer scheduler_lock.unlockInterrupt(interrupts_enabled);
 
     var next_ptr = &process.associated_threads;
-    while (next_ptr.*) |thread| : (next_ptr = &thread.purpose.general.process_list_next) {
+    while (next_ptr.*) |thread| : (next_ptr = &thread.purpose.general_user.process_list_next) {
         removeThreadLocked(thread);
     }
 }
@@ -392,6 +418,15 @@ pub fn tick() void {
 }
 
 /// Initialize the scheduler.
-pub fn init() void {
+pub fn init() *Thread {
     thread_cache = slab_allocator.createObjectCache(Thread);
+    const idle_thread = newKernelThread(sentinel_thread) catch unreachable;
+    return idle_thread;
+}
+
+// TODO: abstract
+fn sentinel_thread() void {
+    while (true) {
+        asm volatile ("wfi");
+    }
 }

@@ -12,6 +12,8 @@ const buddy_allocator = @import("mem/buddy_allocator.zig");
 const ProcessFilesystem = @import("ProcessFilesystem.zig");
 const sync = @import("sync.zig");
 
+const Thread = scheduler.Thread;
+
 const log = std.log.scoped(.processes);
 
 var processes_lock: sync.Spinlock = .unlocked;
@@ -136,12 +138,14 @@ pub fn spawnProcess(
         next_ptr.* = new_proc;
     }
 
-    const main_thread = scheduler.newUserThread(elf_header.entry, stack_bottom, new_proc) catch
-        return error.OutOfMemory;
+    const main_thread = scheduler.newUserThread(
+        elf_header.entry,
+        stack_bottom,
+        new_proc,
+        arg_arr_size,
+    ) catch return error.OutOfMemory;
 
-    // pass arg_arr_size instead of the writeArray return value because the length is likely
-    // less than the worst case size, if we substract that then the pointer won't be valid
-    arch.setupInitialStack(main_thread, .fromInt(stack_bottom), arg_arr_size);
+    _ = main_thread;
 
     dumpProcesses();
 
@@ -154,8 +158,8 @@ pub fn spawnProcess(
 
 pub fn currentProcess() *Process {
     const current_thread = scheduler.getCurrentThread();
-    const gp_thread = current_thread.purpose.general;
-    return gp_thread.owner_process;
+    const user_thread = current_thread.purpose.general_user;
+    return user_thread.owner_process;
 }
 
 pub fn dumpProcesses() void {
@@ -169,7 +173,7 @@ pub fn dumpProcesses() void {
             ).int,
         });
         var thread_ptr = process.associated_threads;
-        while (thread_ptr) |thread| : (thread_ptr = thread.purpose.general.process_list_next) {
+        while (thread_ptr) |thread| : (thread_ptr = thread.purpose.general_user.process_list_next) {
             std.log.debug("    TID {}", .{@intFromEnum(thread.id)});
         }
     }
@@ -222,12 +226,6 @@ pub fn killCurrentProcess(exit_code: isize) void {
     processes_available.set(@intFromEnum(current_process.id));
 }
 
-fn sentinel_thread() void {
-    while (true) {
-        asm volatile ("wfi");
-    }
-}
-
 var empty_mount_table: vfs.MountTable = .{
     .mount_count = 0,
     .mounts = null,
@@ -260,26 +258,9 @@ fn newProcess() !*Process {
     return process;
 }
 
-pub fn init(root_page_table: mm.PageTable, procfs: *ProcessFilesystem) *Thread {
+pub fn init() void {
     process_cache = slab_allocator.createObjectCache(Process);
     Process.MappedRegion.cache = slab_allocator.createObjectCache(Process.MappedRegion);
 
-    const sentinel_process = newProcess() catch unreachable;
-    std.debug.assert(@intFromEnum(sentinel_process.id) == 0);
-    sentinel_process.mount_table = &empty_mount_table;
-    sentinel_process.procfs = procfs;
-
-    // TODO: we copy it because in switchAddressSpace we try to convert its virt address
-    // to physical with HHDM but the original root page table is in .bss which cant be converted
-    sentinel_process.root_page_table = mm.clonePageTable(root_page_table, true) catch unreachable;
-
-    var next_ptr = &running_processes;
-    while (next_ptr.*) |added_process| : (next_ptr = &added_process.next) {}
-    next_ptr.* = sentinel_process;
-
-    const thread = scheduler.newKernelThread(sentinel_thread, sentinel_process) catch unreachable;
-
-    process_count += 1;
-
-    return thread;
+    processes_available.unset(0);
 }

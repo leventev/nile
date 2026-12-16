@@ -1,7 +1,8 @@
 const std = @import("std");
-const Thread = @import("Thread.zig");
 const arch = @import("arch/arch.zig");
 const scheduler = @import("scheduler.zig");
+
+const Thread = scheduler.Thread;
 
 pub const Spinlock = struct {
     const unlocked_value = 1;
@@ -71,7 +72,7 @@ pub const Semaphore = struct {
 
             while (true) {
                 self.spinlock.unlock();
-                arch.forceScheduleNextThread();
+                scheduler.scheduleNextThread();
                 self.spinlock.lock();
 
                 if (this_waiter.should_release)

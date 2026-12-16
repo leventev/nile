@@ -270,7 +270,7 @@ const eql = std.mem.eql;
 // TODO: tests for size calculating functions once all are written
 
 test "basic message" {
-    var buff: [256]u8 = undefined;
+    var buff: [256]u8 align(2) = undefined;
     const void_buff = MessageType.none.writeWithMagic({}, &buff).?;
     try expectEqual({}, MessageType.none.readWithMagic(void_buff));
     try expectEqual(MessageType.minimum_message_size, void_buff.len);
@@ -295,7 +295,7 @@ test "basic message" {
 }
 
 test "array message" {
-    var buff: [256]u8 = undefined;
+    var buff: [256]u8 align(2) = undefined;
     const void_buff = MessageType.none.writeArray(&.{}, &buff).?;
     try expect(eql(void, MessageType.none.readArray(void_buff).?, &.{}));
     try expectEqual(@sizeOf(u16) + @sizeOf(MessageType) + 1 + @sizeOf(u16), void_buff.len);

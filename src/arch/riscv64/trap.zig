@@ -14,9 +14,10 @@ const arch = @import("../../arch/arch.zig");
 const vfs = @import("../../vfs.zig");
 const buddy_allocator = @import("../../mem/buddy_allocator.zig");
 const riscv64_mm = @import("mm.zig");
-const Thread = @import("../../Thread.zig");
 const riscv64 = @import("riscv64.zig");
 const config = @import("../../config.zig");
+
+const Thread = scheduler.Thread;
 
 const ThreadState = registers.ThreadState;
 const SStatus = registers.SStatus;
@@ -47,7 +48,7 @@ const TrapVectorBaseAddress = packed struct(u64) {
     }
 };
 
-const TrapCause = packed struct(u64) {
+pub const TrapCause = packed struct(u64) {
     code: u63,
     asynchronous: bool,
 
@@ -60,7 +61,6 @@ const TrapCause = packed struct(u64) {
 
     fn interrupt(self: Self) InterruptCode {
         std.debug.assert(self.asynchronous);
-        // std.log.debug("hello {}", .{self.code});
         return @enumFromInt(self.code);
     }
 };
@@ -160,6 +160,10 @@ fn handlePagefault(code: ExceptionCode, address: mm.VirtualAddress, state: *Thre
         else => unreachable,
     };
 
+    const user = state.status.supervisor_previous_privilege == .user;
+    if (!address.isHigherHalf() and !user and !state.status.supervisor_user_memory_accessable)
+        @panic("SUM=0 while reading user memory from supervisor mode");
+
     mm.handlePagefault(pagefault_type, address, state);
 }
 
@@ -201,7 +205,7 @@ fn handleInterrupt(code: InterruptCode, tval: u64, state: *ThreadState) void {
     }
 }
 
-export fn handleTrap(state: *ThreadState, cause: TrapCause, tval: u64) void {
+export fn handleTrap(state: *ThreadState) void {
     // TODO: handle before the scheduler has been initialized
     {
         const current_thread = scheduler.getCurrentThread();
@@ -209,19 +213,16 @@ export fn handleTrap(state: *ThreadState, cause: TrapCause, tval: u64) void {
         std.log.debug("trap begin TID: {}", .{@intFromEnum(current_thread.id)});
     }
 
-    if (cause.asynchronous) {
-        handleInterrupt(cause.interrupt(), tval, state);
+    if (state.trap_cause.asynchronous) {
+        handleInterrupt(state.trap_cause.interrupt(), state.trap_value, state);
     } else {
-        handleException(cause.exception(), tval, state);
+        handleException(state.trap_cause.exception(), state.trap_value, state);
     }
 
     {
         const next_thread = scheduler.getCurrentThread();
         std.log.debug("trap return {}", .{@intFromEnum(next_thread.id)});
     }
-
-    // TODO: ONLY RESET WHEN NECESSARY
-    timer.resetTimer();
 }
 
 pub fn init() void {

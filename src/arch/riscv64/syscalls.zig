@@ -27,6 +27,8 @@ const syscall_table: []const Syscall = &[_]Syscall{
 };
 
 pub fn dispatchSyscall(user_state: *ThreadState) void {
+    std.log.debug("SYSCALL", .{});
+
     // interrupts are enabled during syscalls
     // the userspace state of the thread is stored in the user ThreadState
     // the address of the kernel ThreadState is set to sscratch, if an interrupt occurs
@@ -40,33 +42,34 @@ pub fn dispatchSyscall(user_state: *ThreadState) void {
 
     trap.enableInterrupts();
 
-    // a0 starts from index 10 but TODO: make enum for this
-    const syscall_num = user_state.gprs[10];
+    // a0 starts from index 9 but TODO: make enum for this
+    const syscall_num = user_state.gprs[ThreadState.argument_0];
     const args: [7]u64 = .{
-        user_state.gprs[11],
-        user_state.gprs[12],
-        user_state.gprs[13],
-        user_state.gprs[14],
-        user_state.gprs[15],
-        user_state.gprs[16],
-        user_state.gprs[17],
+        user_state.gprs[ThreadState.argument_1],
+        user_state.gprs[ThreadState.argument_2],
+        user_state.gprs[ThreadState.argument_3],
+        user_state.gprs[ThreadState.argument_4],
+        user_state.gprs[ThreadState.argument_5],
+        user_state.gprs[ThreadState.argument_6],
+        user_state.gprs[ThreadState.argument_7],
     };
 
     // ignore invalid syscalls
-    if (syscall_num >= syscall_table.len) return;
+    if (syscall_num >= syscall_table.len)
+        return;
 
     const syscall = syscall_table[syscall_num];
 
     const result: u64 = @bitCast(syscall.callback(args));
 
     std.log.debug("(PID={}) syscall {s} {any}: return 0x{x}", .{
-        @intFromEnum(current_thread.purpose.general.owner_process.id),
+        @intFromEnum(current_thread.purpose.general_user.owner_process.id),
         syscall.name,
         args,
         result,
     });
 
-    user_state.gprs[10] = result;
+    user_state.gprs[ThreadState.argument_0] = result;
 
     // ECALL writes its own address into sepc, not the next instruction's
     // so we have to advance the PC ourselves

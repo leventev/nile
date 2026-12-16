@@ -459,6 +459,11 @@ pub fn handlePagefault(
     address: VirtualAddress,
     state: *arch.ThreadState,
 ) void {
+    std.log.warn("pagefault SUM={} raw_sstatus=0x{x}", .{
+        state.status.supervisor_user_memory_accessable,
+        @as(u64, @bitCast(state.status)),
+    });
+
     const crash = tryMapPage(address, pagefault_type);
 
     if (crash)
@@ -476,36 +481,33 @@ fn pagefaultCrash(
 
     const thread = scheduler.getCurrentThread();
     var buff: [256]u8 = undefined;
-    const thread_name = if (thread.purpose == .general)
-        std.fmt.bufPrint(&buff, "TID: {} PID: {}", .{
+    const thread_name = switch (thread.purpose) {
+        .general_user => |user| std.fmt.bufPrint(&buff, "TID: {} (PID: {})", .{
             thread.id,
-            thread.purpose.general.owner_process.id,
-        }) catch unreachable
-    else
-        std.fmt.bufPrint(&buff, "TID: {}", .{thread.id}) catch unreachable;
+            user.owner_process.id,
+        }) catch unreachable,
+        else => std.fmt.bufPrint(&buff, "TID: {} (kernel)", .{thread.id}) catch unreachable,
+    };
     std.debug.panic("Page fault ({s}) ({})", .{ thread_name, pagefault_type });
 }
 
 /// Returns whether it's an unrecoverable page fault.
 pub fn tryMapPage(address: VirtualAddress, page_fault_type: PagefaultType) bool {
     const current_thread = scheduler.getCurrentThread();
-    if (current_thread.purpose != .general) return true;
+    if (current_thread.purpose != .general_user) return true;
 
-    const general_thread = &current_thread.purpose.general;
+    const user_thread = &current_thread.purpose.general_user;
 
     const user_address = UserAddress.fromVirtual(address) orelse {
         // TODO: signal
-        std.log.debug("addr > higher half: {} {}", .{
-            @intFromEnum(current_thread.id),
-            general_thread.current_state,
-        });
+        std.log.debug("addr > higher half: {}", .{@intFromEnum(current_thread.id)});
         processes.killCurrentProcess(-123);
         return false;
     };
 
     const page_idx = user_address.int / page_size;
 
-    const process = general_thread.owner_process;
+    const process = user_thread.owner_process;
     var next_ptr = &process.mapped_regions;
     while (next_ptr.*) |region| : (next_ptr = &region.next)
         if (region.contains(page_idx))

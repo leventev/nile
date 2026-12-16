@@ -6,12 +6,14 @@ const mm = @import("../../mem/mm.zig");
 const kio = @import("../../kio.zig");
 const trap = @import("trap.zig");
 const timer = @import("timer.zig");
-pub const ThreadState = @import("registers.zig").ThreadState;
+const registers = @import("registers.zig");
+pub const ThreadState = registers.ThreadState;
 const scheduler = @import("../../scheduler.zig");
-const Thread = @import("../../Thread.zig");
 const CSR = @import("csr.zig").CSR;
 const config = @import("../../config.zig");
 const arch = @import("../arch.zig");
+
+const Thread = scheduler.Thread;
 
 pub const enableInterrupts = trap.enableInterrupts;
 pub const disableInterrupts = trap.disableInterrupts;
@@ -43,6 +45,27 @@ pub const kernel_addresses = arch.KernelMemoryAddresses{
     .kernel_virtual_offset = kernel_virtual_offset,
 };
 
+pub const thread_default_status = registers.SStatus{
+    .supervisor_user_memory_accessable = true,
+    .executable_memory_read = false,
+    .supervisor_previous_privilege = .supervisor,
+    .supervisor_interrupt_enable = true,
+    .supervisor_previous_interrupt_enable = false,
+    .float_status = .off,
+    .vector_status = .off,
+    .user_big_endian = false,
+    .user_xlen = .x64,
+    .state_dirty = false,
+    .extra_extension_status = .all_off,
+    .__reserved1 = 0,
+    .__reserved2 = 0,
+    .__reserved3 = 0,
+    .__reserved4 = 0,
+    .__reserved5 = 0,
+    .__reserved6 = 0,
+    .__reserved7 = 0,
+};
+
 pub fn printThreadState(
     comptime log_level: std.log.Level,
     state: *ThreadState,
@@ -59,7 +82,6 @@ pub fn printThreadState(
         state.printGPRs(log_level);
 
     if (options.status)
-        // TODO: pretty print status
         state.status.print(log_level);
 
     if (options.program_counter)
@@ -74,17 +96,16 @@ pub fn printThreadState(
 
 fn setupThreadState(
     thread_state: *ThreadState,
-    stack_bottom: mm.VirtualAddress,
     entry_point: mm.VirtualAddress,
+    stack_bottom: mm.VirtualAddress,
     is_user: bool,
     interrupt_enable: bool,
 ) void {
-    if (config.debug_scheduler) {
-        thread_state.gprs = [_]u64{0xAA_BB_CC_DD_AA_BB_CC_DD} ** ThreadState.gpr_count;
-        thread_state.gprs[ThreadState.zero] = 0;
-    } else {
-        thread_state.gprs = [_]u64{0x00} ** ThreadState.gpr_count;
-    }
+    thread_state.gprs =
+        if (config.debug_scheduler)
+            [_]u64{0xAA_BB_CC_DD_AA_BB_CC_DD} ** ThreadState.used_gpr_count
+        else
+            [_]u64{0x00} ** ThreadState.used_gpr_count;
 
     thread_state.pc = @intCast(entry_point.int);
 
@@ -111,113 +132,65 @@ fn setupThreadState(
 
     thread_state.gprs[ThreadState.stack_ptr] = stack_bottom.int;
     thread_state.gprs[ThreadState.global_data_ptr] = @intFromPtr(&__global_pointer);
+
+    std.log.warn("setupThreadState SUM={} raw=0x{x} is_user={}", .{
+        thread_state.status.supervisor_user_memory_accessable,
+        @as(u64, @bitCast(thread_state.status)),
+        is_user,
+    });
 }
 
-pub fn setupNewGeneralThread(
-    thread: *Thread,
-    user_stack_bottom_addr: ?mm.VirtualAddress,
-    entry_point_addr: mm.VirtualAddress,
-) void {
+extern fn enterKernelThread() void;
+extern fn enterUserThread() void;
+
+pub fn setupNewGeneralKernelThread(thread: *Thread, entry_point_addr: mm.VirtualAddress) void {
+    std.debug.assert(thread.purpose == .general_kernel);
+
     const kernel_stack_bottom = thread.kernel_stack_top.add(thread.kernel_stack_size);
+    const thread_state = thread.allocateInitialThreadState();
 
-    const thread_state = kernel_stack_bottom.sub(@sizeOf(ThreadState)).asPtr(ThreadState);
+    setupThreadState(thread_state, entry_point_addr, kernel_stack_bottom, false, true);
 
-    std.log.debug("setup general thread: {}", .{@intFromEnum(thread.id)});
+    thread.thread_info.switch_thread_buffer.pc = .fromInt(@intFromPtr(&enterKernelThread));
+    thread.thread_info.switch_thread_buffer.sp = thread.thread_info.kernel_stack_pointer;
+    thread.thread_info.switch_thread_buffer.saved_registers = undefined;
+}
 
-    // TODO: maybe separate kernel vs user thread
-    if (thread.purpose.general.user) |*user| {
-        user.thread_state = thread_state;
-        // setupThreadState(thread.kernel_state, kernel_stack_bottom, .fromInt(0), false, true);
-        setupThreadState(
-            user.thread_state,
-            user_stack_bottom_addr orelse unreachable,
-            entry_point_addr,
-            true,
-            true,
-        );
-    } else {
-        thread.kernel_state = thread_state;
-        setupThreadState(thread.kernel_state, kernel_stack_bottom, entry_point_addr, false, true);
+pub fn setupNewGeneralUserThread(
+    thread: *Thread,
+    entry_point_addr: mm.VirtualAddress,
+    user_stack_bottom_addr: mm.VirtualAddress,
+    stack_arguments_array_size: ?usize,
+) void {
+    std.debug.assert(thread.purpose == .general_user);
+
+    const thread_state = thread.allocateInitialThreadState();
+
+    setupThreadState(thread_state, entry_point_addr, user_stack_bottom_addr, true, true);
+
+    if (stack_arguments_array_size) |arg_arr_size| {
+        setupInitialStack(thread_state, user_stack_bottom_addr, arg_arr_size);
     }
+
+    thread.thread_info.switch_thread_buffer.pc = .fromInt(@intFromPtr(&enterUserThread));
+    thread.thread_info.switch_thread_buffer.sp = thread.thread_info.kernel_stack_pointer;
+    thread.thread_info.switch_thread_buffer.saved_registers = undefined;
+
+    thread_state.printRegs(.debug);
 }
 
 pub fn setupInitialStack(
-    thread: *Thread,
-    stack_bottom: mm.VirtualAddress,
-    stack_argument_size: usize,
+    thread_state: *ThreadState,
+    user_stack_bottom: mm.VirtualAddress,
+    user_stack_argument_size: usize,
 ) void {
-    const user_thread = &(thread.purpose.general.user orelse unreachable);
-    user_thread.thread_state.gprs[ThreadState.argument_0] = stack_bottom.int - stack_argument_size;
-    user_thread.thread_state.gprs[ThreadState.argument_1] = stack_argument_size;
-    user_thread.thread_state.gprs[ThreadState.stack_ptr] = std.mem.alignBackward(
+    thread_state.gprs[ThreadState.argument_0] = user_stack_bottom.int - user_stack_argument_size;
+    thread_state.gprs[ThreadState.argument_1] = user_stack_argument_size;
+    thread_state.gprs[ThreadState.stack_ptr] = std.mem.alignBackward(
         usize,
-        user_thread.thread_state.gprs[ThreadState.stack_ptr] - stack_argument_size,
+        thread_state.gprs[ThreadState.stack_ptr] - user_stack_argument_size,
         16,
     );
-}
-
-pub fn setupSoftInterruptThread(thread: *Thread) void {
-    const kernel_stack_bottom = thread.kernel_stack_top.add(thread.kernel_stack_size);
-    const entry_point = mm.VirtualAddress.fromInt(
-        @intFromPtr(thread.purpose.soft_interrupt.callback),
-    );
-    setupThreadState(thread.kernel_state, kernel_stack_bottom, entry_point, false, true);
-
-    // TODO:
-    thread.kernel_state.gprs[ThreadState.return_addr] = @intFromPtr(&forceSchedule);
-}
-
-pub fn setTrapValues(thread: *Thread, trap_return: bool) void {
-    const thread_state = thread.effectiveThreadState();
-    const sscratch_value = @intFromPtr(thread_state);
-    const trap_stack_bottom = thread.effectiveThreadStackBottom().int;
-
-    if (thread.purpose == .general) {
-        // TODO:
-        switchAddressSpace(thread.purpose.general.owner_process.root_page_table);
-    }
-
-    CSR.sscratch.write(sscratch_value);
-    trap.current_trap_stack_bottom = trap_stack_bottom;
-
-    if (config.debug_scheduler) {
-        // std.log.debug("set trap values: ID: {} sscratch: 0x{x} trap stack bottom: 0x{x} ", .{
-        //     @intFromEnum(thread.id),
-        //     sscratch_value,
-        //     trap_stack_bottom.int,
-        // });
-
-        switch (thread.purpose) {
-            .general => |general| {
-                std.log.debug("set trap values: TID: {} ({s}, state: {}) sscratch: 0x{x} trap stack bottom: 0x{x} ", .{
-                    @intFromEnum(thread.id),
-                    if (general.user != null) "user" else "kernel",
-                    general.current_state,
-                    sscratch_value,
-                    trap_stack_bottom,
-                });
-            },
-            .soft_interrupt => {
-                std.log.debug("set trap values: TID: {} (soft_irq) sscratch: 0x{x} trap stack bottom: 0x{x} ", .{
-                    @intFromEnum(thread.id),
-                    sscratch_value,
-                    trap_stack_bottom,
-                });
-            },
-        }
-
-        if (trap_return) {
-            thread_state.printRegs(.debug);
-        }
-    }
-}
-
-pub extern fn forceSchedule() void;
-
-pub export fn riscv64ScheduleNextThread(state: *ThreadState) void {
-    _ = state;
-    // scheduler.dumpRunningThreads();
-    scheduler.forceScheduleNextThread();
 }
 
 pub const clock_source = timer.riscv_clock_source;
@@ -228,7 +201,12 @@ fn sbiWriteBytes(bytes: []const u8) ?usize {
     return bytes.len;
 }
 
-var init_scratch_registers: ThreadState = undefined;
+pub extern fn switchThread(
+    current_thread_info: *Thread.ThreadInfo,
+    next_thread_info: *Thread.ThreadInfo,
+) *Thread.ThreadInfo;
+
+pub extern fn enterSoftIrq() void;
 
 pub export fn initRiscv64(
     hart_id: usize,
@@ -261,10 +239,6 @@ pub export fn initRiscv64(
     const root_page_table_virt: usize = root_page_table_phys + kernel_virtual_offset;
 
     const root_page_table = PageTable{ .entries = @ptrFromInt(root_page_table_virt) };
-
-    // set up a temporary sscratch so that if we hit a trap during initialization
-    // the exception handler can run
-    CSR.sscratch.write(@intFromPtr(&init_scratch_registers));
 
     riscv64_mm.setupPaging(root_page_table);
     trap.init();

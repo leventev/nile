@@ -1,11 +1,13 @@
 const std = @import("std");
 const arch = @import("arch/arch.zig");
-const Thread = @import("Thread.zig");
 const mm = @import("mem/mm.zig");
 const vfs = @import("vfs.zig");
 const slab_allocator = @import("mem/slab_allocator.zig");
 const sync = @import("sync.zig");
 const ProcessFilesystem = @import("ProcessFilesystem.zig");
+const scheduler = @import("scheduler.zig");
+
+const Thread = scheduler.Thread;
 
 const Process = @This();
 

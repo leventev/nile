@@ -6,16 +6,21 @@
 
 .set REGISTER_BYTES, 8
 
-# 32 GPR + sscratch + pc + sstatus 
-.set THREAD_STATE_SSCRATCH_OFF, 32 * REGISTER_BYTES
-.set THREAD_STATE_PC_OFF, 33 * REGISTER_BYTES
-.set THREAD_STATE_SSTATUS_OFF, 34 * REGISTER_BYTES
-.set THREAD_STATE_TRAP_VALUE_OFF, 35 * REGISTER_BYTES
-.set THREAD_STATE_TRAP_CAUSE_OFF, 36 * REGISTER_BYTES
-.set THREAD_STATE_SIZE, 37 * REGISTER_BYTES
+.set SAVED_GPR_COUNT, 31
+.set THREAD_STATE_SSCRATCH_OFF, SAVED_GPR_COUNT * REGISTER_BYTES
+.set THREAD_STATE_PC_OFF, (SAVED_GPR_COUNT + 1) * REGISTER_BYTES
+.set THREAD_STATE_SSTATUS_OFF, (SAVED_GPR_COUNT + 2) * REGISTER_BYTES
+.set THREAD_STATE_TRAP_VALUE_OFF, (SAVED_GPR_COUNT + 3) * REGISTER_BYTES
+.set THREAD_STATE_TRAP_CAUSE_OFF, (SAVED_GPR_COUNT + 4) * REGISTER_BYTES
+.set THREAD_STATE_SIZE, (SAVED_GPR_COUNT + 5) * REGISTER_BYTES
 
-.set THREAD_STATE_USER_SP_OFF, 0 * REGISTER_BYTES
-.set THREAD_STATE_KERNEL_SP_OFF, 1 * REGISTER_BYTES
+.set THREAD_KERNEL_SP_OFF, 0 * REGISTER_BYTES
+.set THREAD_USER_SP_OFF, 1 * REGISTER_BYTES
+.set THREAD_SWITCH_THREAD_PC_OFF, 2 * REGISTER_BYTES
+.set THREAD_SWITCH_THREAD_SP_OFF, 3 * REGISTER_BYTES
+.set THREAD_SWITCH_THREAD_STATUS_OFF, 4 * REGISTER_BYTES
+.set THREAD_SWITCH_THREAD_SAVED_BASE_OFF, 5 * REGISTER_BYTES
+.set THREAD_SWITCH_THREAD_SAVED_COUNT, 12
 
 # 1 << 8
 .set SSTATUS_SPP_MASK, 0b100000000
@@ -30,33 +35,37 @@
 
 .type trapHandlerSupervisor, @function
 .global trapHandlerSupervisor
-.global current_trap_stack_bottom
 .align 4
 trapHandlerSupervisor:
-    # move stack pointer from sscratch into tp and tp into sscratch
-    csrrw tp, sscratch, tp
-
+    # on entry:
     # if SPP == supervisor
     #   tp = kernel's tp
     #   sscratch = 0
     # else (SPP == user)
     #   tp = user's tp
     #   sscratch = kernel's tp
+    
+    # move stack pointer from sscratch into tp and tp into sscratch
+    csrrw tp, sscratch, tp
 
-    bnez tp, .set_stack
+    bnez tp, .set_stack_user
 
     # if tp == 0 then we must set it to the kernel's tp which was swapped to sscratch
     csrr tp, sscratch
+    # continue using SP as is
+    sd sp, THREAD_USER_SP_OFF(tp)
+    j .save_registers
 
-.set_stack:
+.set_stack_user:
     # save user sp in the struct Thread
-    sd sp, THREAD_STATE_USER_SP_OFF(tp)
+    sd sp, THREAD_USER_SP_OFF(tp)
     # load kernel sp from the struct Thread
-    ld sp, THREAD_STATE_KERNEL_SP_OFF(tp)
+    ld sp, THREAD_KERNEL_SP_OFF(tp)
+
+.save_registers:
     # allocate space for struct ThreadState
     addi sp, sp, -THREAD_STATE_SIZE
 
-.save_registers:
     # since x2 is sp and x4 is tp we unroll the first few stores before the main loop
     writeGPR sp, 1
     writeGPR sp, 3
@@ -69,7 +78,7 @@ trapHandlerSupervisor:
     .endr
 
     # save user SP from thread struct to thread state struct
-    ld t0, THREAD_STATE_USER_SP_OFF(tp)
+    ld t0, THREAD_USER_SP_OFF(tp)
     sd t0, (1 * REGISTER_BYTES)(sp)
 
     # 
@@ -93,6 +102,7 @@ trapHandlerSupervisor:
 
     call handleTrap
 
+trap_return:
     ld t0, (THREAD_STATE_SSTATUS_OFF)(sp)
     and t0, t0, SSTATUS_SPP_MASK
     bnez t0, .load_registers
@@ -112,7 +122,7 @@ trapHandlerSupervisor:
     readGPR sp, 3
 
     # load registers from x4 to x32
-    .set i, 4
+    .set i, 5
     .rept (32-5)
         readGPR sp, %i
         .set i, i+1
@@ -121,8 +131,66 @@ trapHandlerSupervisor:
     readGPR sp, 2
     sret
 
-.type forceSchedule, @function
-.global forceSchedule
-.global riscv64ScheduleNextThread
+.macro writeSavedGPR idx
+        sd s\idx, (THREAD_SWITCH_THREAD_SAVED_BASE_OFF + \idx * REGISTER_BYTES)(tp)
+.endm
+
+.macro readSavedGPR idx
+        ld s\idx, (THREAD_SWITCH_THREAD_SAVED_BASE_OFF + \idx * REGISTER_BYTES)(tp)
+.endm
+
+.type switchThread, @function
+.global switchThread
 .align 4
-forceSchedule:
+switchThread:
+    # a0 (and tp) contains the current thread's thread info pointer
+    # a1 contains the next thread's thread info pointer
+
+    sd ra, THREAD_SWITCH_THREAD_PC_OFF(tp)
+    sd sp, THREAD_SWITCH_THREAD_SP_OFF(tp)
+    csrr t0, sstatus
+    sd t0, THREAD_SWITCH_THREAD_STATUS_OFF(tp)
+
+    .set i, 0
+    .rept THREAD_SWITCH_THREAD_SAVED_COUNT
+        writeSavedGPR %i
+        .set i, i+1
+    .endr
+    
+    mv tp, a1
+
+    ld ra, THREAD_SWITCH_THREAD_PC_OFF(tp)
+    ld sp, THREAD_SWITCH_THREAD_SP_OFF(tp)
+    ld t0, THREAD_SWITCH_THREAD_STATUS_OFF(tp)
+    csrw sstatus, t0
+
+    .set i, 0
+    .rept THREAD_SWITCH_THREAD_SAVED_COUNT
+        readSavedGPR %i
+        .set i, i+1
+    .endr
+
+    ret
+
+.type enterUserThread, @function
+.global enterUserThread
+enterUserThread:
+    # tp is already set
+    j trap_return
+
+.type enterKernelThread, @function
+.global enterKernelThread
+enterKernelThread:
+    # TODO
+    j enterKernelThread
+
+.type enterSoftIrq, @function
+.global enterSoftIrq
+.align 4
+enterSoftIrq:
+    # s0 contains the function to jump to
+    # s1 contains the argument to the function
+    mv a0, s1
+    jalr ra, s0, 0
+    
+    call finishSoftIrq

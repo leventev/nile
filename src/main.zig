@@ -12,7 +12,6 @@ pub const scheduler = @import("scheduler.zig");
 pub const debug = @import("debug.zig");
 pub const processes = @import("processes.zig");
 pub const slab_allocator = @import("mem/slab_allocator.zig");
-pub const Thread = @import("Thread.zig");
 pub const cpio = @import("cpio.zig");
 pub const vfs = @import("vfs.zig");
 pub const Module = @import("Module.zig");
@@ -25,6 +24,8 @@ pub const DeviceFilesystem = @import("DeviceFilesystem.zig");
 pub const ProcessFilesystem = @import("ProcessFilesystem.zig");
 pub const ramfs = @import("ramfs.zig");
 pub const page_descriptors = @import("mem/page_descriptors.zig");
+
+const Thread = scheduler.Thread;
 
 comptime {
     _ = arch;
@@ -122,7 +123,7 @@ pub fn init(root_page_table: arch.PageTable, dt_ptr_virt: *void) noreturn {
     // soft interrupts,
     // or TODO: make the drivers store the
     // Thread structure themselves
-    scheduler.init();
+    const idle_thread = scheduler.init();
 
     device.matchDeviceTreeDevices(&dt, devfs_internal);
 
@@ -166,10 +167,11 @@ pub fn init(root_page_table: arch.PageTable, dt_ptr_virt: *void) noreturn {
     const init_file = vfs.openFile(&mount_table, null, init_file_path) catch
         @panic("Unable to open " ++ init_file_path);
 
-    const idle_process_thread = processes.init(root_page_table, procfs_internal);
+    processes.init();
+
     _ = processes.spawnProcess(
         init_file,
-        idle_process_thread.purpose.general.owner_process,
+        null,
         &mount_table,
         root_page_table,
         procfs_internal,

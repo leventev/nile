@@ -11,9 +11,10 @@ const arch = @import("../../arch/arch.zig");
 const virtio = @import("virtio.zig");
 const interrupt = @import("../../interrupt.zig");
 const input = @import("../../input.zig");
-const Thread = @import("../../Thread.zig");
 const scheduler = @import("../../scheduler.zig");
 const DeviceFilesystem = @import("../../DeviceFilesystem.zig");
+
+const Thread = scheduler.Thread;
 
 const VirtQueue = virtio.VirtQueue;
 const VirtioDevice = virtio.VirtioDevice;
@@ -263,7 +264,6 @@ fn softInterrupt(dev: *device.Device) void {
             else => {},
         }
     }
-
     virtio_input.event_last_desc_idx = index;
 
     const avail_ring_idx = virtio_input.event_queue.available_ring_header.index +% ev_count;

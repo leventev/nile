@@ -15,10 +15,10 @@ pub const max_order = order_count - 1;
 /// The minimum order is 0 and the maximum is max_order.
 pub const BuddyAllocator = struct {
     /// The list of all orders.
-    orders: [order_count]Order = [_]Order{Order{
+    orders: [order_count]Order = @splat(Order{
         .free_block_count = 0,
         .first = null,
-    }} ** order_count,
+    }),
 
     /// Keeps track of the free blocks in a given order.
     pub const Order = struct {

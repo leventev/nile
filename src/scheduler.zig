@@ -18,7 +18,7 @@ const stack_size = @shlExact(1, stack_size_order) * 4096;
 
 pub var scheduler_lock: sync.Spinlock = .unlocked;
 pub var running_threads: ?*Thread = null;
-pub var threads_available = std.bit_set.ArrayBitSet(usize, Thread.Id.max).initFull();
+pub var threads_available: std.bit_set.ArrayBitSet(usize, Thread.Id.max) = .full;
 
 var thread_cache: slab_allocator.ObjectCache(Thread) = .{};
 

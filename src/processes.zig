@@ -18,7 +18,7 @@ const log = std.log.scoped(.processes);
 
 var processes_lock: sync.Spinlock = .unlocked;
 var running_processes: ?*Process = null;
-var processes_available: std.bit_set.ArrayBitSet(usize, Process.Id.max) = .initFull();
+var processes_available: std.bit_set.ArrayBitSet(usize, Process.Id.max) = .full;
 pub var process_count: usize = 0;
 
 var process_cache: slab_allocator.ObjectCache(Process) = .{};
@@ -63,35 +63,35 @@ pub fn spawnProcess(
     // TODO: do validation
     var prog_header_it = elf_header.iterateProgramHeadersBuffer(file_data);
     while (prog_header_it.next() catch unreachable) |prog_header| {
-        if (prog_header.p_type != std.elf.PT_LOAD)
+        if (prog_header.type != .LOAD)
             continue;
 
-        if (prog_header.p_memsz == 0) continue;
+        if (prog_header.memsz == 0) continue;
 
         // TODO: error
         std.debug.assert(
-            prog_header.p_vaddr % prog_header.p_align == prog_header.p_offset % prog_header.p_align,
+            prog_header.vaddr % prog_header.@"align" == prog_header.offset % prog_header.@"align",
         );
 
         // TODO: handle case when filesz < memsz
         new_proc.mapRegion(
-            prog_header.p_vaddr / arch.page_size,
-            prog_header.p_memsz / arch.page_size,
+            prog_header.vaddr / arch.page_size,
+            prog_header.memsz / arch.page_size,
             .{
                 .source = .{
                     .file = .{
                         .open_file = file,
-                        .page_offset = prog_header.p_offset / arch.page_size,
+                        .page_offset = prog_header.offset / arch.page_size,
                     },
                 },
                 .page_offset = 0,
                 // TODO: +1 is prolly wrong
-                .page_count = prog_header.p_filesz / arch.page_size + 1,
+                .page_count = prog_header.filesz / arch.page_size + 1,
             },
             .{
-                .execute = prog_header.p_flags & std.elf.PF_X != 0,
-                .read = prog_header.p_flags & std.elf.PF_R != 0,
-                .write = prog_header.p_flags & std.elf.PF_W != 0,
+                .execute = prog_header.flags.X,
+                .read = prog_header.flags.R,
+                .write = prog_header.flags.W,
             },
         ) catch |err| return switch (err) {
             error.InvalidSize, error.InsideKernelSpace, error.Overlap => error.InvalidELF,

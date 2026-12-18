@@ -76,10 +76,11 @@ pub const DeviceTreeNode = struct {
 
     fn PropReturnType(comptime prop_type: PropertyType) type {
         const typeInfo = @typeInfo(Property);
-        const fields = typeInfo.@"union".fields;
-        for (fields) |field| {
-            if (std.mem.eql(u8, field.name, @tagName(prop_type))) {
-                return field.type;
+        const union_type = typeInfo.@"union";
+        const field_count = union_type.field_names.len;
+        for (0..field_count) |field_idx| {
+            if (std.mem.eql(u8, union_type.field_names[field_idx], @tagName(prop_type))) {
+                return union_type.field_types[field_idx];
             }
         }
     }

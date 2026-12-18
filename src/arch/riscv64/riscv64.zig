@@ -103,9 +103,9 @@ fn setupThreadState(
 ) void {
     thread_state.gprs =
         if (config.debug_scheduler)
-            [_]u64{0xAA_BB_CC_DD_AA_BB_CC_DD} ** ThreadState.used_gpr_count
+            @splat(0xAA_BB_CC_DD_AA_BB_CC_DD)
         else
-            [_]u64{0x00} ** ThreadState.used_gpr_count;
+            @splat(0x00);
 
     thread_state.pc = @intCast(entry_point.int);
 

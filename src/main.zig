@@ -124,6 +124,7 @@ pub fn init(root_page_table: arch.PageTable, dt_ptr_virt: *void) noreturn {
     // or TODO: make the drivers store the
     // Thread structure themselves
     const idle_thread = scheduler.init();
+    _ = idle_thread;
 
     device.matchDeviceTreeDevices(&dt, devfs_internal);
 

@@ -13,8 +13,8 @@
   in
   {
     devShells.${system}.default = pkgs.mkShell {
-      nativeBuildInputs = with pkgs; [zig_0_16];
-      packages = [pkgs.qemu pkgsCross.binutils pkgs.bloaty pkgs.zls_0_16 pkgs.cpio pkgs.findutils]; 
+      nativeBuildInputs = with pkgs; [zig];
+      packages = [pkgs.qemu pkgsCross.binutils pkgs.bloaty pkgs.zls pkgs.cpio pkgs.findutils]; 
     };
   };
 }

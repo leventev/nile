@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) !void {
     sys.addImport("core", core);
 
     const programs = &.{ "shell", "ls" };
+    const find_command = b.addSystemCommand(&.{ "find", "root" });
 
     inline for (programs) |program| {
         const user_exe = b.addExecutable(.{
@@ -76,6 +77,7 @@ pub fn build(b: *std.Build) !void {
             },
         });
         build_image_step.dependOn(&user_exe_install.step);
+        find_command.step.dependOn(&user_exe_install.step);
     }
 
     exe.root_module.addImport("core", core);
@@ -86,12 +88,11 @@ pub fn build(b: *std.Build) !void {
 
     // TODO: fix when 0.17 drops
     // https://codeberg.org/ziglang/zig/issues/35473
-    const find_command = b.addSystemCommand(&.{ "find", "root" });
     const cpio_command = b.addSystemCommand(&.{ "cpio", "-o", "-F", "src/root.cpio" });
     cpio_command.setStdIn(.{ .lazy_path = find_command.captureStdOut(.{}) });
 
     build_image_step.dependOn(&cpio_command.step);
-    b.getInstallStep().dependOn(build_image_step);
+    exe.step.dependOn(build_image_step);
     b.installArtifact(exe);
 
     const tests = b.addTest(.{

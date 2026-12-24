@@ -210,22 +210,10 @@ export fn handlePreSchedulerTrap(state: *ThreadState) void {
 }
 
 export fn handleTrap(state: *ThreadState) void {
-    // TODO: handle before the scheduler has been initialized
-    {
-        const current_thread = scheduler.getCurrentThread();
-
-        std.log.debug("trap begin TID: {}", .{@backingInt(current_thread.id)});
-    }
-
     if (state.trap_cause.asynchronous) {
         handleInterrupt(state.trap_cause.interrupt(), state.trap_value, state);
     } else {
         handleException(state.trap_cause.exception(), state.trap_value, state);
-    }
-
-    {
-        const next_thread = scheduler.getCurrentThread();
-        std.log.debug("trap return {}", .{@backingInt(next_thread.id)});
     }
 }
 

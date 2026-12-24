@@ -17,10 +17,66 @@ const stack_size_order = 4;
 const stack_size = @shlExact(1, stack_size_order) * 4096;
 
 pub var scheduler_lock: sync.Spinlock = .unlocked;
-pub var running_threads: ?*Thread = null;
+
+// TODO: maybe abstract this so other code can use a Queue too
+// TODO: maybe make it a doubly linked list
+pub const ThreadQueue = struct {
+    head: ?*Thread = null,
+    count: usize = 0,
+
+    /// Append a thread at the end of the queue.
+    /// It is assumed that the caller has locked the scheduler lock before calling this function.
+    pub fn append(self: *ThreadQueue, thread: *Thread) void {
+        var next_ptr = &self.head;
+        while (next_ptr.*) |added_thread| : (next_ptr = &added_thread.scheduler_list_next) {
+            // check whether a thread is already added
+            if (config.debug_scheduler) {
+                if (@intFromPtr(added_thread) == @intFromPtr(thread)) {
+                    std.debug.panicExtra(
+                        null,
+                        "trying to append an already queued thread to running threads list, TID: {}",
+                        .{@backingInt(added_thread.id)},
+                    );
+                }
+            }
+        }
+
+        self.count += 1;
+        next_ptr.* = thread;
+        thread.scheduler_list_next = null;
+    }
+
+    pub fn remove(self: *ThreadQueue, thread: *Thread) void {
+        var next_ptr = &self.head;
+        while (next_ptr.*) |added_thread| : (next_ptr = &added_thread.scheduler_list_next) {
+            if (added_thread != thread) continue;
+
+            next_ptr.* = thread.scheduler_list_next;
+            self.count -= 1;
+            return;
+        }
+
+        @panic("Trying to remove thread which is not in the queue");
+    }
+
+    pub fn pop(self: *ThreadQueue) ?*Thread {
+        if (self.head) |head| {
+            self.head = head.scheduler_list_next;
+            self.count -= 1;
+            return head;
+        }
+
+        return null;
+    }
+};
+
+pub var running_threads: ThreadQueue = .{};
+pub var waiting_threads: ThreadQueue = .{};
 pub var threads_available: std.bit_set.ArrayBitSet(usize, Thread.Id.max) = .full;
 
 var thread_cache: slab_allocator.ObjectCache(Thread) = .{};
+
+var idle_thread: *Thread = undefined;
 
 pub const Error = error{
     no_available_threads,
@@ -39,11 +95,13 @@ pub const Thread = struct {
     /// ID of the thread. Every thread regardless of purpose has a unique ID.
     id: Id,
 
-    ///
+    /// Pointer to the next thread either in the running list or the wait list.
     scheduler_list_next: ?*Thread,
 
     /// The type/purpose of the thread.
     purpose: Purpose,
+
+    running: bool,
 
     pub const ThreadInfo = extern struct {
         /// Used by trap entry code.
@@ -116,27 +174,32 @@ pub fn queueSoftInterruptHandler(thread: *Thread) void {
     thread.purpose.soft_interrupt.queued = true;
 
     if (thread.purpose.soft_interrupt.running) return;
-    appendRunningThreadLocked(thread);
+    waiting_threads.remove(thread);
+    running_threads.append(thread);
 }
 
-/// Append a thread at the end of the running threads linked list.
-fn appendRunningThreadLocked(thread: *Thread) void {
-    var next_ptr = &running_threads;
-    while (next_ptr.*) |added_thread| : (next_ptr = &added_thread.scheduler_list_next) {
-        // check whether a thread is already added
-        if (config.debug_scheduler) {
-            if (@intFromPtr(added_thread) == @intFromPtr(thread)) {
-                std.debug.panicExtra(
-                    null,
-                    "trying to append an already queued thread to running threads list, TID: {}",
-                    .{@backingInt(added_thread.id)},
-                );
-            }
-        }
-    }
+/// Remove a thread from the wait list and put it in the running list.
+pub fn wakeThread(thread: *Thread) void {
+    const ints_enabled = scheduler_lock.lockInterrupt();
+    defer scheduler_lock.unlockInterrupt(ints_enabled);
 
-    next_ptr.* = thread;
-    thread.scheduler_list_next = null;
+    std.debug.assert(!thread.running);
+
+    waiting_threads.remove(thread);
+    running_threads.append(thread);
+    thread.running = true;
+}
+
+/// Remove a thread from the running list and put it in the wait list.
+pub fn waitThread(thread: *Thread) void {
+    const ints_enabled = scheduler_lock.lockInterrupt();
+    defer scheduler_lock.unlockInterrupt(ints_enabled);
+
+    std.debug.assert(thread.running);
+
+    running_threads.remove(thread);
+    waiting_threads.append(thread);
+    thread.running = false;
 }
 
 /// Get the lowest available thread ID
@@ -174,6 +237,12 @@ pub fn newSoftInterruptHandler(
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
     thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
 
+    {
+        const interrupts_enabled = scheduler_lock.lockInterrupt();
+        defer scheduler_lock.unlockInterrupt(interrupts_enabled);
+        waiting_threads.append(thread);
+    }
+
     const callback_addr = @intFromPtr(callback);
 
     if (config.debug_scheduler) {
@@ -190,6 +259,7 @@ pub fn newSoftInterruptHandler(
 
 /// Create a new kernel thread
 pub fn newKernelThread(entry_point_fn: *const fn () void) Error!*Thread {
+    std.log.debug("new kernel thread", .{});
     const thread_id = blk: {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
@@ -208,13 +278,14 @@ pub fn newKernelThread(entry_point_fn: *const fn () void) Error!*Thread {
     thread.kernel_stack_top = mm.physicalToVirtual(kernel_stack_top.physical());
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
     thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
+    thread.running = true;
 
     const entry_point: mm.VirtualAddress = .fromInt(@intFromPtr(entry_point_fn));
     arch.setupNewGeneralKernelThread(thread, entry_point);
     {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
-        appendRunningThreadLocked(thread);
+        running_threads.append(thread);
     }
 
     if (config.debug_scheduler) {
@@ -248,6 +319,7 @@ pub fn newUserThread(
     thread.kernel_stack_top = mm.physicalToVirtual(stack_top.physical());
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
     thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
+    thread.running = true;
 
     thread.purpose = .{
         .general_user = .{
@@ -272,7 +344,7 @@ pub fn newUserThread(
     {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
         defer scheduler_lock.unlockInterrupt(interrupts_enabled);
-        appendRunningThreadLocked(thread);
+        running_threads.append(thread);
     }
 
     if (config.debug_scheduler) {
@@ -290,19 +362,17 @@ pub fn newUserThread(
 /// The thread is freed thus the pointer becomes invalid.
 /// The function does not schedule the new first thread.
 fn removeThreadLocked(thread: *Thread) void {
-    // TODO: remove from waitlist if in one
-    var next_ptr = &running_threads;
+    // TODO: remove from semaphore waitlist if in one
+
+    if (thread.running) {
+        running_threads.remove(thread);
+    } else {
+        waiting_threads.remove(thread);
+    }
 
     threads_available.set(@backingInt(thread.id));
 
-    // TODO: maybe use a doubly linked list to avoid iterating
-    while (next_ptr.*) |added_thread| : (next_ptr = &added_thread.scheduler_list_next) {
-        if (added_thread != thread) continue;
-
-        next_ptr.* = thread.scheduler_list_next;
-        thread_cache.free(thread);
-        return;
-    }
+    thread_cache.free(thread);
 
     @panic("Trying to remove thread that is not in the running threads list");
 }
@@ -330,29 +400,51 @@ pub export fn finishSoftIrq() void {
     }
     scheduler_lock.unlockInterrupt(interrupts_enabled);
 
-    scheduleNextThread();
+    scheduleNextThread(false);
 }
 
 /// Force schedule
-pub fn scheduleNextThread() void {
-    std.log.debug("sched", .{});
+pub fn scheduleNextThread(current_will_wait: bool) void {
     // TODO: locking here needs to be better
     const interrupts_enabled = scheduler_lock.lockInterrupt();
 
-    const prev_thread = popCurrentThreadLocked();
-    switch (prev_thread.purpose) {
-        .soft_interrupt => |*soft_int| {
-            if (soft_int.running or soft_int.queued) {
-                soft_int.queued = false;
-                appendRunningThreadLocked(prev_thread);
-            }
-        },
-        .general_user, .general_kernel => {
-            appendRunningThreadLocked(prev_thread);
-        },
+    const prev_thread = running_threads.pop() orelse unreachable;
+
+    if (current_will_wait) {
+        waiting_threads.append(prev_thread);
+        prev_thread.running = false;
+    } else {
+        switch (prev_thread.purpose) {
+            .soft_interrupt => |*soft_int| {
+                if (soft_int.running or soft_int.queued) {
+                    soft_int.queued = false;
+                    running_threads.append(prev_thread);
+                } else {
+                    waiting_threads.append(prev_thread);
+                }
+            },
+            .general_user, .general_kernel => {
+                // move idle thread to wait list if there are actual threads running
+                if (prev_thread == idle_thread and running_threads.count > 1) {
+                    waiting_threads.append(prev_thread);
+                } else {
+                    running_threads.append(prev_thread);
+                }
+            },
+        }
     }
 
-    const next_thread = getCurrentThread();
+    std.log.debug("total used threads: {} running thread count: {} waiting thread count: {}", .{
+        threads_available.capacity() - threads_available.count(),
+        running_threads.count,
+        waiting_threads.count,
+    });
+    std.debug.assert(running_threads.count + waiting_threads.count == threads_available.capacity() - threads_available.count());
+    if (running_threads.count == 0) {
+        running_threads.append(idle_thread);
+    }
+
+    var next_thread = getCurrentThread();
     scheduler_lock.unlockInterrupt(interrupts_enabled);
 
     if (config.debug_scheduler) {
@@ -385,14 +477,6 @@ pub fn scheduleNextThread() void {
     _ = arch.switchThread(&prev_thread.thread_info, &next_thread.thread_info);
 }
 
-/// Sets
-pub fn forceScheduleNextThread() void {
-    // interrupts *SHOULD* already be disabled by the arch specific function that calls this
-    std.log.debug("force schedule", .{});
-
-    scheduleNextThread();
-}
-
 pub fn destroyProcessThreads(process: *Process) void {
     const interrupts_enabled = scheduler_lock.lockInterrupt();
     defer scheduler_lock.unlockInterrupt(interrupts_enabled);
@@ -404,23 +488,17 @@ pub fn destroyProcessThreads(process: *Process) void {
 }
 
 pub fn getCurrentThread() *Thread {
-    return running_threads orelse @panic("Running threads list is empty, sentinel is not running?");
-}
-
-fn popCurrentThreadLocked() *Thread {
-    const thread = running_threads orelse @panic("Running threads list is empty, sentinel is not running?");
-    running_threads = thread.scheduler_list_next;
-    return thread;
+    return running_threads.head orelse @panic("Running threads list is empty, sentinel is not running?");
 }
 
 pub fn tick() void {
-    scheduleNextThread();
+    scheduleNextThread(false);
 }
 
 /// Initialize the scheduler.
 pub fn init() *Thread {
     thread_cache = slab_allocator.createObjectCache(Thread);
-    const idle_thread = newKernelThread(sentinel_thread) catch unreachable;
+    idle_thread = newKernelThread(sentinel_thread) catch unreachable;
     arch.setupScheduler(idle_thread);
     return idle_thread;
 }

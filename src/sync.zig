@@ -48,16 +48,16 @@ pub const Semaphore = struct {
     const Waiter = struct {
         thread: *Thread,
         next: ?*Waiter,
-        should_release: bool,
     };
 
     pub fn sub(self: *Semaphore) void {
         const ints_enabled = self.spinlock.lockInterrupt();
-        defer self.spinlock.unlockInterrupt(ints_enabled);
 
         if (self.available_resources > 0) {
             self.available_resources -= 1;
+            self.spinlock.unlockInterrupt(ints_enabled);
         } else {
+            std.log.debug("semaphore sub", .{});
             var wait_list_ptr = &self.waitlist;
             while (wait_list_ptr.*) |waiter| : (wait_list_ptr = &waiter.next) {}
 
@@ -65,29 +65,31 @@ pub const Semaphore = struct {
             var this_waiter: Waiter = .{
                 .next = null,
                 .thread = current_thread,
-                .should_release = false,
             };
 
             wait_list_ptr.* = &this_waiter;
 
-            while (true) {
-                self.spinlock.unlock();
-                scheduler.scheduleNextThread();
-                self.spinlock.lock();
-
-                if (this_waiter.should_release)
-                    return;
-            }
+            self.spinlock.unlockInterrupt(ints_enabled);
+            scheduler.scheduleNextThread(true);
+            // while (true) {
+            //     self.spinlock.unlock();
+            //     scheduler.scheduleNextThread();
+            //     self.spinlock.lock();
+            //
+            //     if (this_waiter.should_release)
+            //         return;
+            // }
         }
     }
 
     pub fn add(self: *Semaphore) void {
+        std.log.debug("semaphore add", .{});
         const ints_enabled = self.spinlock.lockInterrupt();
         defer self.spinlock.unlockInterrupt(ints_enabled);
 
         if (self.waitlist) |head| {
             self.waitlist = head.next;
-            head.should_release = true;
+            scheduler.wakeThread(head.thread);
         } else {
             self.available_resources += 1;
         }

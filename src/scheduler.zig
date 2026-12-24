@@ -70,6 +70,24 @@ pub const ThreadQueue = struct {
     }
 };
 
+/// Moves the thread from the running list to the waiting list. The caller must lock the scheduler
+/// lock before calling this function.
+inline fn runningToWaiting(thread: *Thread) void {
+    std.debug.assert(thread.running);
+    running_threads.remove(thread);
+    waiting_threads.append(thread);
+    thread.running = false;
+}
+
+/// Moves the thread from the waiting list to the running list. The caller must lock the scheduler
+/// lock before calling this function.
+inline fn waitingToRunning(thread: *Thread) void {
+    std.debug.assert(!thread.running);
+    waiting_threads.remove(thread);
+    running_threads.append(thread);
+    thread.running = true;
+}
+
 pub var running_threads: ThreadQueue = .{};
 pub var waiting_threads: ThreadQueue = .{};
 pub var threads_available: std.bit_set.ArrayBitSet(usize, Thread.Id.max) = .full;
@@ -96,6 +114,9 @@ pub const Thread = struct {
     id: Id,
 
     /// Pointer to the next thread either in the running list or the wait list.
+    /// When moving from one list to another (running -> wait or wait -> running) the thread
+    /// must first be removed from the original list before appending to the new list, since this
+    /// field is shared between them.
     scheduler_list_next: ?*Thread,
 
     /// The type/purpose of the thread.
@@ -174,8 +195,8 @@ pub fn queueSoftInterruptHandler(thread: *Thread) void {
     thread.purpose.soft_interrupt.queued = true;
 
     if (thread.purpose.soft_interrupt.running) return;
-    waiting_threads.remove(thread);
-    running_threads.append(thread);
+
+    waitingToRunning(thread);
 }
 
 /// Remove a thread from the wait list and put it in the running list.
@@ -185,21 +206,15 @@ pub fn wakeThread(thread: *Thread) void {
 
     std.debug.assert(!thread.running);
 
-    waiting_threads.remove(thread);
-    running_threads.append(thread);
-    thread.running = true;
+    waitingToRunning(thread);
 }
 
-/// Remove a thread from the running list and put it in the wait list.
+/// Remove a thread from the running list and put it in the waiting list.
 pub fn waitThread(thread: *Thread) void {
     const ints_enabled = scheduler_lock.lockInterrupt();
     defer scheduler_lock.unlockInterrupt(ints_enabled);
 
-    std.debug.assert(thread.running);
-
-    running_threads.remove(thread);
-    waiting_threads.append(thread);
-    thread.running = false;
+    runningToWaiting(thread);
 }
 
 /// Get the lowest available thread ID
@@ -236,6 +251,7 @@ pub fn newSoftInterruptHandler(
     thread.kernel_stack_top = mm.physicalToVirtual(stack_top.physical());
     thread.kernel_stack_size = std.math.shl(usize, 1, 12 + stack_size_order);
     thread.thread_info.kernel_stack_pointer = thread.kernel_stack_top;
+    thread.running = false;
 
     {
         const interrupts_enabled = scheduler_lock.lockInterrupt();
@@ -416,19 +432,24 @@ pub fn scheduleNextThread(current_will_wait: bool) void {
     } else {
         switch (prev_thread.purpose) {
             .soft_interrupt => |*soft_int| {
+                // TODO: probably distinguish between running or queued
                 if (soft_int.running or soft_int.queued) {
                     soft_int.queued = false;
                     running_threads.append(prev_thread);
                 } else {
                     waiting_threads.append(prev_thread);
+                    prev_thread.running = false;
+                    soft_int.running = false;
                 }
             },
             .general_user, .general_kernel => {
                 // move idle thread to wait list if there are actual threads running
                 if (prev_thread == idle_thread and running_threads.count > 1) {
                     waiting_threads.append(prev_thread);
+                    prev_thread.running = false;
                 } else {
                     running_threads.append(prev_thread);
+                    prev_thread.running = true;
                 }
             },
         }
@@ -441,7 +462,7 @@ pub fn scheduleNextThread(current_will_wait: bool) void {
     });
     std.debug.assert(running_threads.count + waiting_threads.count == threads_available.capacity() - threads_available.count());
     if (running_threads.count == 0) {
-        running_threads.append(idle_thread);
+        waitingToRunning(idle_thread);
     }
 
     var next_thread = getCurrentThread();

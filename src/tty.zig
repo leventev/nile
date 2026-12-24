@@ -17,7 +17,10 @@ pub const TTYDevice = struct {
     input_buffer_write_index: usize,
     input_buffer_read_index: usize,
     input_buffer_written: usize,
-    input_buffer_newline_idx: ?usize,
+
+    /// Index of the last newline in the input buffer . It is not an index into `input_buffer`
+    /// rather the number of bytes counted from `input_buffer_read_index` until the newline.
+    input_buffer_last_newline_idx: ?usize,
     input_buffer_newline_semaphore: sync.Semaphore,
     driver: Driver,
     flags: Flags,
@@ -43,9 +46,12 @@ pub const TTYDevice = struct {
                     self.input_buffer_written -= 1;
                 },
                 else => {
-                    if (ch == '\n' and self.input_buffer_newline_idx == null) {
-                        self.input_buffer_newline_semaphore.add();
-                        self.input_buffer_newline_idx = idx;
+                    std.log.debug("write ch: 0x{x} newline idx: {any}", .{ ch, self.input_buffer_last_newline_idx });
+                    if (ch == '\n') {
+                        if (self.input_buffer_last_newline_idx == null) {
+                            self.input_buffer_newline_semaphore.add();
+                        }
+                        self.input_buffer_last_newline_idx = self.input_buffer_written;
                     }
 
                     self.input_buffer[idx] = ch;
@@ -97,7 +103,7 @@ pub fn createTTYDevice(
         .input_buffer_read_index = 0,
         .input_buffer_write_index = 0,
         .input_buffer_written = 0,
-        .input_buffer_newline_idx = null,
+        .input_buffer_last_newline_idx = null,
         .input_buffer_newline_semaphore = .default,
         .driver = .{
             .internal_data = internal_data,
@@ -130,39 +136,35 @@ fn ttyDevfsRead(
     tty.input_buffer_newline_semaphore.sub();
     std.log.debug("after block", .{});
 
-    const max_read_size = @min(buff.len, tty.input_buffer_written);
+    const last_newline_idx = tty.input_buffer_last_newline_idx orelse unreachable;
+    std.log.debug("last newline idx: {} input buffer written: {} write index: {} read index: {}", .{
+        last_newline_idx,
+        tty.input_buffer_written,
+        tty.input_buffer_write_index,
+        tty.input_buffer_read_index,
+    });
+    std.debug.assert(last_newline_idx < tty.input_buffer_written);
 
-    var read_size: usize = 0;
-    while (tty.input_buffer_newline_idx) |newline_idx| {
-        const remaining = max_read_size - read_size;
-        const line_size = newline_idx + 1;
+    const lines_size = last_newline_idx + 1;
+    const read_size = @min(buff.len, lines_size);
 
-        if (remaining < line_size) {
-            tty.input_buffer_newline_idx = newline_idx - remaining;
-            read_size += remaining;
-            break;
-        }
-
-        var read_idx = tty.input_buffer_read_index % tty.input_buffer.len;
-        const write_idx = tty.input_buffer_write_index % tty.input_buffer.len;
-        tty.input_buffer_newline_idx = null;
-        while (read_idx < write_idx) : (read_idx = (read_idx + 1) % tty.input_buffer.len) {
-            if (tty.input_buffer[read_idx] != '\n') continue;
-            tty.input_buffer_newline_idx = read_idx;
-            break;
-        }
-
-        read_size += line_size;
-    }
-
+    var read_idx = tty.input_buffer_read_index % tty.input_buffer.len;
     var buff_idx: usize = 0;
-    while (buff_idx < read_size) : (buff_idx += 1) {
-        const read_idx = tty.input_buffer_read_index % tty.input_buffer.len;
+    while (buff_idx < read_size) : ({
+        buff_idx += 1;
+        read_idx = (read_idx + 1) % tty.input_buffer.len;
+    }) {
         buff[buff_idx] = tty.input_buffer[read_idx];
-        tty.input_buffer_read_index +%= 1;
     }
 
+    tty.input_buffer_read_index = read_idx;
     tty.input_buffer_written -= read_size;
+
+    if (last_newline_idx < read_size) {
+        tty.input_buffer_last_newline_idx = null;
+    } else {
+        tty.input_buffer_last_newline_idx = last_newline_idx - read_size;
+    }
 
     return read_size;
 }

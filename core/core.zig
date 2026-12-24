@@ -60,7 +60,8 @@ pub const SyscallResult = packed struct(usize) {
 pub const SyscallNumber = enum(usize) {
     exit = 0,
     openat = 1,
-    read = 2,
-    write = 3,
-    spawn = 4,
+    close = 2,
+    read = 3,
+    write = 4,
+    spawn = 5,
 };

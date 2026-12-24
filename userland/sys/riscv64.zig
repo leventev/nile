@@ -99,6 +99,10 @@ pub fn sysOpenat(dirfd: i64, path: []const u8, flags: u64, mode: u64) core.Sysca
     });
 }
 
+pub fn sysClose(fd: u32) core.SyscallResult {
+    return syscall(.close, .{fd});
+}
+
 pub fn sysRead(fd: u32, buff: []u8) core.SyscallResult {
     return syscall(.read, .{ fd, @intFromPtr(buff.ptr), buff.len });
 }

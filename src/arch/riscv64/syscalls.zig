@@ -21,6 +21,7 @@ pub const Syscall = struct {
 const syscall_table: []const Syscall = &[_]Syscall{
     .{ .name = "exit", .callback = exit.exit },
     .{ .name = "openat", .callback = fs.openat },
+    .{ .name = "close", .callback = fs.close },
     .{ .name = "read", .callback = fs.read },
     .{ .name = "write", .callback = fs.write },
     .{ .name = "spawn", .callback = proc.spawn },

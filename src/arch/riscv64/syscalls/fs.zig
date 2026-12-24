@@ -19,6 +19,12 @@ pub fn openat(args: [7]u64) core.SyscallResult {
     );
 }
 
+pub fn close(args: [7]u64) core.SyscallResult {
+    const fd: u32 = @truncate(args[0]);
+
+    return syscall_fs.close(fd);
+}
+
 pub fn read(args: [7]u64) core.SyscallResult {
     const fd: u32 = @truncate(args[0]);
     const buffer: u64 = args[1];

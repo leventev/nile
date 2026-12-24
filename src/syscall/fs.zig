@@ -55,6 +55,22 @@ pub fn openat(
     return .success(next_fd);
 }
 
+pub fn close(fd: u32) core.SyscallResult {
+    const current_process = processes.currentProcess();
+
+    if (fd >= current_process.file_descriptor_table.len)
+        return .err(.InvalidFileDescriptor);
+
+    const file_entry = current_process.file_descriptor_table[fd] orelse
+        return .err(.InvalidFileDescriptor);
+
+    // TODO: decrease reference count
+    _ = file_entry;
+    current_process.file_descriptor_table[fd] = null;
+
+    return .success(0);
+}
+
 pub fn read(
     fd: u32,
     buff_ptr_raw: mm.VirtualAddress,

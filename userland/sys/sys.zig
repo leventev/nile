@@ -33,6 +33,19 @@ pub fn openat(dirfd: ?u32, path: []const u8, flags: u64, mode: u64) OpenatError!
     return @intCast(res.payload.success);
 }
 
+pub const CloseError = error{
+    InvalidFileDescriptor,
+};
+pub fn close(fd: u32) CloseError!void {
+    const res = riscv64.sysClose(fd);
+    if (res.is_error) {
+        return switch (res.payload.error_number) {
+            .InvalidFileDescriptor => CloseError.InvalidFileDescriptor,
+            else => unreachable,
+        };
+    }
+}
+
 pub const ReadError = error{
     InvalidFileDescriptor,
     InvalidMemoryAddress,

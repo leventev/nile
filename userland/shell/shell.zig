@@ -112,6 +112,7 @@ pub fn main(arg_buff: []const u8) void {
 
     const process_count_fd = sys.openat(null, "/proc/processcount", 0, 0) catch exit(-1);
     const process_count = sys.readMessage(.uint32, process_count_fd) orelse exit(-1);
+    sys.close(process_count_fd) catch unreachable;
 
     var proc_count_buff: [256]u8 = undefined;
     const str = std.fmt.bufPrint(

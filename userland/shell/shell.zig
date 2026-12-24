@@ -54,6 +54,8 @@ fn findExternalProgram(search_path: []const []const u8, program_name: []const u8
 }
 
 fn processLine(line: []const u8) void {
+    if (line.len == 0) return;
+
     const command_end_idx = std.mem.findScalar(u8, line, ' ') orelse line.len;
     const called_command_name = line[0..command_end_idx];
     const args_start_idx = @min(line.len, command_end_idx + 1);

@@ -428,7 +428,7 @@ pub const CSR = enum(u64) {
 
     pub inline fn read(self: Self) u64 {
         var res: u64 = undefined;
-        const inst = std.fmt.comptimePrint("csrr %[reg], {}", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrr %[reg], {}", .{@backingInt(self)});
         asm volatile (inst
             : [reg] "=r" (res),
         );
@@ -437,7 +437,7 @@ pub const CSR = enum(u64) {
     }
 
     pub inline fn write(self: Self, val: u64) void {
-        const inst = std.fmt.comptimePrint("csrw {}, %[reg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrw {}, %[reg]", .{@backingInt(self)});
         asm volatile (inst
             :
             : [reg] "r" (val),
@@ -445,7 +445,7 @@ pub const CSR = enum(u64) {
     }
 
     pub inline fn setBits(self: Self, mask: u64) void {
-        const inst = std.fmt.comptimePrint("csrs {}, %[reg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrs {}, %[reg]", .{@backingInt(self)});
         asm volatile (inst
             :
             : [reg] "r" (mask),
@@ -453,7 +453,7 @@ pub const CSR = enum(u64) {
     }
 
     pub inline fn clearBits(self: Self, mask: u64) void {
-        const inst = std.fmt.comptimePrint("csrc {}, %[reg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrc {}, %[reg]", .{@backingInt(self)});
         asm volatile (inst
             :
             : [reg] "r" (mask),
@@ -462,7 +462,7 @@ pub const CSR = enum(u64) {
 
     pub inline fn readAndSetBits(self: Self, mask: u64) u64 {
         var res: u64 = undefined;
-        const inst = std.fmt.comptimePrint("csrrs %[outreg], {}, %[inreg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrrs %[outreg], {}, %[inreg]", .{@backingInt(self)});
         asm volatile (inst
             : [outreg] "=r" (res),
             : [inreg] "r" (mask),
@@ -472,7 +472,7 @@ pub const CSR = enum(u64) {
 
     pub inline fn readAndWrite(self: Self, val: u64) u64 {
         var res: u64 = undefined;
-        const inst = std.fmt.comptimePrint("csrrw %[outreg], {}, %[inreg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrrw %[outreg], {}, %[inreg]", .{@backingInt(self)});
         asm volatile (inst
             : [outreg] "=r" (res),
             : [inreg] "r" (val),
@@ -482,7 +482,7 @@ pub const CSR = enum(u64) {
 
     pub inline fn readAndClearBits(self: Self, mask: u64) u64 {
         var res: u64 = undefined;
-        const inst = std.fmt.comptimePrint("csrrc %[outreg], {}, %[inreg]", .{@intFromEnum(self)});
+        const inst = std.fmt.comptimePrint("csrrc %[outreg], {}, %[inreg]", .{@backingInt(self)});
         asm volatile (inst
             : [outreg] "=r" (res),
             : [inreg] "r" (mask),

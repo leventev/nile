@@ -53,7 +53,7 @@ fn getString(blob: []const u32, offset: u32) [*:0]const u8 {
 
 fn readToken(tok: u32) TokenType {
     const token_val = bigToNative(u32, tok);
-    return @enumFromInt(token_val);
+    return @fromBackingInt(@intCast(token_val));
 }
 
 fn readBeginNode(ptr: [*]u32) []const u8 {

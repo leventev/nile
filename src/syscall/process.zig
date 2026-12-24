@@ -30,5 +30,5 @@ pub fn spawn(
 
     _ = flags;
 
-    return .success(@intFromEnum(new_process.id));
+    return .success(@backingInt(new_process.id));
 }

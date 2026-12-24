@@ -72,7 +72,7 @@ pub fn call(extension: u64, function: u64, arg0: u64, arg1: u64, arg2: u64) SBIE
         : [val] "={a1}" (val),
     );
 
-    const error_code: SBIErrorCode = @enumFromInt(error_code_val);
+    const error_code: SBIErrorCode = @fromBackingInt(@intCast(error_code_val));
 
     switch (error_code) {
         .success => return val,

@@ -129,7 +129,7 @@ fn appendRunningThreadLocked(thread: *Thread) void {
                 std.debug.panicExtra(
                     null,
                     "trying to append an already queued thread to running threads list, TID: {}",
-                    .{@intFromEnum(added_thread.id)},
+                    .{@backingInt(added_thread.id)},
                 );
             }
         }
@@ -143,7 +143,7 @@ fn appendRunningThreadLocked(thread: *Thread) void {
 fn nextThreadIdLocked() Error!Thread.Id {
     const thread_id_int = threads_available.toggleFirstSet() orelse
         return error.no_available_threads;
-    return @enumFromInt(thread_id_int);
+    return @fromBackingInt(@intCast(thread_id_int));
 }
 
 pub fn newSoftInterruptHandler(
@@ -293,7 +293,7 @@ fn removeThreadLocked(thread: *Thread) void {
     // TODO: remove from waitlist if in one
     var next_ptr = &running_threads;
 
-    threads_available.set(@intFromEnum(thread.id));
+    threads_available.set(@backingInt(thread.id));
 
     // TODO: maybe use a doubly linked list to avoid iterating
     while (next_ptr.*) |added_thread| : (next_ptr = &added_thread.scheduler_list_next) {
@@ -356,7 +356,7 @@ pub fn scheduleNextThread() void {
     scheduler_lock.unlockInterrupt(interrupts_enabled);
 
     if (config.debug_scheduler) {
-        log.debug("schedule next thread: TID {}", .{@intFromEnum(next_thread.id)});
+        log.debug("schedule next thread: TID {}", .{@backingInt(next_thread.id)});
     }
 
     switch (next_thread.purpose) {
@@ -421,6 +421,7 @@ pub fn tick() void {
 pub fn init() *Thread {
     thread_cache = slab_allocator.createObjectCache(Thread);
     const idle_thread = newKernelThread(sentinel_thread) catch unreachable;
+    arch.setupScheduler(idle_thread);
     return idle_thread;
 }
 

@@ -11,11 +11,11 @@ pub const Inode = enum(u32) {
     _,
 
     pub fn fromInt(val: u32) Inode {
-        return @enumFromInt(val);
+        return @fromBackingInt(@intCast(val));
     }
 
     pub fn asInt(self: Inode) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -439,7 +439,7 @@ pub fn createFileSystem(gpa: std.mem.Allocator, fs_name: []const u8) !*FileSyste
     fs.mount_count = 0;
     fs.next = null;
     fs.internal_data = internal_data;
-    fs.id = @enumFromInt(FileSystem.counter);
+    fs.id = @fromBackingInt(@intCast(FileSystem.counter));
     FileSystem.counter += 1;
 
     var next_ptr = &global_file_system_table.mounted_file_systems;

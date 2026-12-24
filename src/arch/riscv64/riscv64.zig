@@ -24,6 +24,7 @@ pub const copyPageTable = riscv64_mm.copyPageTable;
 pub const mapRegion = riscv64_mm.mapRegion;
 pub const PageTable = riscv64_mm.PageTable;
 pub const setupPageDescriptors = riscv64_mm.setupPageDescriptors;
+pub const setupScheduler = trap.setupScheduler;
 
 pub const page_size = riscv64_mm.page_size;
 pub const entries_per_table = riscv64_mm.entries_per_table;
@@ -153,7 +154,7 @@ pub fn setupNewGeneralKernelThread(thread: *Thread, entry_point_addr: mm.Virtual
 
     thread.thread_info.switch_thread_buffer.pc = .fromInt(@intFromPtr(&enterKernelThread));
     thread.thread_info.switch_thread_buffer.sp = thread.thread_info.kernel_stack_pointer;
-    thread.thread_info.switch_thread_buffer.saved_registers = undefined;
+    thread.thread_info.switch_thread_buffer.saved_registers = @splat(0);
 }
 
 pub fn setupNewGeneralUserThread(

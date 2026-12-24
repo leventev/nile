@@ -63,7 +63,7 @@ pub fn dispatchSyscall(user_state: *ThreadState) void {
     const result: u64 = @bitCast(syscall.callback(args));
 
     std.log.debug("(PID={}) syscall {s} {any}: return 0x{x}", .{
-        @intFromEnum(current_thread.purpose.general_user.owner_process.id),
+        @backingInt(current_thread.purpose.general_user.owner_process.id),
         syscall.name,
         args,
         result,

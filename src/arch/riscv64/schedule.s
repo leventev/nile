@@ -33,6 +33,51 @@
         ld x\idx, ((\idx - 1) * REGISTER_BYTES)(\base)
 .endm
 
+.type trapHandlerSupervisorPreScheduler, @function
+.global trapHandlerSupervisorPreScheduler
+.align 4
+trapHandlerSupervisorPreScheduler:
+    # TODO: check for double fault?
+    # TODO: pray there's enough stack left
+
+    # allocate space for struct ThreadState
+    addi sp, sp, -THREAD_STATE_SIZE
+
+    writeGPR sp, 1
+    # skip saving SP since we will save it later
+
+    # save registers from x3 to x32
+    .set i, 3
+    .rept (32-3)
+        writeGPR sp, %i
+        .set i, i+1
+    .endr
+
+    # save the original SP
+    addi t0, sp, THREAD_STATE_SIZE
+    sd t0, (2 * REGISTER_BYTES)(sp)
+
+    csrr t0, sscratch
+    sd t0, (THREAD_STATE_SSTATUS_OFF)(sp)
+
+    csrr t0, sepc
+    sd t0, (THREAD_STATE_PC_OFF)(sp)
+    csrr t0, sstatus 
+    sd t0, (THREAD_STATE_SSTATUS_OFF)(sp)
+    csrr t0, stval 
+    sd t0, (THREAD_STATE_TRAP_VALUE_OFF)(sp)
+    csrr t0, scause
+    sd t0, (THREAD_STATE_TRAP_CAUSE_OFF)(sp)
+
+    # since a0 is already saved we can move *ThreadState into it
+    mv a0, sp
+
+    call handlePreSchedulerTrap
+
+    # will not return
+.loop:
+    j .loop
+
 .type trapHandlerSupervisor, @function
 .global trapHandlerSupervisor
 .align 4

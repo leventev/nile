@@ -49,17 +49,16 @@ pub const std_options: std.Options = .{
 pub const std_options_debug_io: std.Io = std.Io.failing;
 
 export const init_kernel_stack_size: usize = 65536;
-export var init_kernel_stack: [init_kernel_stack_size]u8 = undefined;
+export var init_kernel_stack: [init_kernel_stack_size]u8 align(16) = undefined;
 
 pub fn panic(
     msg: []const u8,
     error_return_trace: ?*std.builtin.StackTrace,
     ret_addr: ?usize,
 ) noreturn {
+    _ = arch.disableInterrupts();
     // force unlock in case the panic happened while it was locked
     kio.spinlock.unlock();
-
-    _ = arch.disableInterrupts();
 
     _ = ret_addr;
     _ = error_return_trace;
@@ -76,8 +75,10 @@ pub fn panic(
     while (frame_pointer != 0) {
         if (!mm.VirtualAddress.fromInt(frame_pointer).isHigherHalf()) continue;
         const next_base = frame_pointer - 2 * @sizeOf(usize);
-        if (!std.mem.Alignment.of(usize).check(next_base))
+        if (!std.mem.Alignment.of(usize).check(next_base)) {
+            std.log.err("next frame base not aligned: 0x{x}", .{next_base});
             break;
+        }
         const base: [*]usize = @ptrFromInt(next_base);
 
         frame_pointer = base[0];

@@ -93,7 +93,7 @@ fn keyToChar(ev: input.KeyEvent) ?u8 {
 }
 
 // TODO: there is probably a better way to do this with @Type
-var key_states: [@intFromEnum(input.EvdevKeyEventCode.max)]bool = @splat(false);
+var key_states: [@backingInt(input.EvdevKeyEventCode.max)]bool = @splat(false);
 
 var shift_enabled = false;
 
@@ -102,18 +102,18 @@ pub fn keyEvent() void {
 
     while (input.readKeyEvent()) |ev| {
         if (ev.event_type == .released) {
-            key_states[@intFromEnum(ev.key)] = false;
+            key_states[@backingInt(ev.key)] = false;
             continue;
         }
 
-        key_states[@intFromEnum(ev.key)] = true;
+        key_states[@backingInt(ev.key)] = true;
 
         switch (ev.key) {
             // TODO:
             .key_f1, .key_f2, .key_f3, .key_f4, .key_f5, .key_f6 => {
-                const f_num = @intFromEnum(ev.key) - @intFromEnum(input.EvdevKeyEventCode.key_f1);
-                const ctrl = key_states[@intFromEnum(input.EvdevKeyEventCode.key_leftctrl)];
-                const shift = key_states[@intFromEnum(input.EvdevKeyEventCode.key_leftshift)];
+                const f_num = @backingInt(ev.key) - @backingInt(input.EvdevKeyEventCode.key_f1);
+                const ctrl = key_states[@backingInt(input.EvdevKeyEventCode.key_leftctrl)];
+                const shift = key_states[@backingInt(input.EvdevKeyEventCode.key_leftshift)];
                 if (ctrl and shift and f_num < tty_device_count) {
                     current_tty_device = f_num;
                     // TODO: swap to buffer of other tty

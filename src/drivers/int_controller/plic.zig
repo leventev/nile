@@ -248,7 +248,7 @@ fn init(
     // to essentially disable the threshhold mechanism
     plic.setThreshold(plic.used_context, 0);
 
-    riscv_int.enableInterrupt(@intCast(@intFromEnum(riscv_int.InterruptCode.supervisor_external)));
+    riscv_int.enableInterrupt(@intCast(@backingInt(riscv_int.InterruptCode.supervisor_external)));
 }
 
 fn enableInterruptWrapper(int_num: usize) void {

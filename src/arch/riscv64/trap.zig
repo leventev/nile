@@ -22,8 +22,6 @@ const Thread = scheduler.Thread;
 const ThreadState = registers.ThreadState;
 const SStatus = registers.SStatus;
 
-extern fn trapHandlerSupervisor() void;
-
 const TrapVectorBaseAddress = packed struct(u64) {
     mode: Mode,
     base: u62,
@@ -56,12 +54,12 @@ pub const TrapCause = packed struct(u64) {
 
     fn exception(self: Self) ExceptionCode {
         std.debug.assert(!self.asynchronous);
-        return @enumFromInt(self.code);
+        return @fromBackingInt(@intCast(self.code));
     }
 
     fn interrupt(self: Self) InterruptCode {
         std.debug.assert(self.asynchronous);
-        return @enumFromInt(self.code);
+        return @fromBackingInt(@intCast(self.code));
     }
 };
 
@@ -205,12 +203,18 @@ fn handleInterrupt(code: InterruptCode, tval: u64, state: *ThreadState) void {
     }
 }
 
+export fn handlePreSchedulerTrap(state: *ThreadState) void {
+    state.printGPRs(.err);
+    std.log.err("PC=0x{x}", .{state.pc});
+    @panic("Unexpected trap before scheduler was initialized and interrupts were enabled");
+}
+
 export fn handleTrap(state: *ThreadState) void {
     // TODO: handle before the scheduler has been initialized
     {
         const current_thread = scheduler.getCurrentThread();
 
-        std.log.debug("trap begin TID: {}", .{@intFromEnum(current_thread.id)});
+        std.log.debug("trap begin TID: {}", .{@backingInt(current_thread.id)});
     }
 
     if (state.trap_cause.asynchronous) {
@@ -221,13 +225,30 @@ export fn handleTrap(state: *ThreadState) void {
 
     {
         const next_thread = scheduler.getCurrentThread();
-        std.log.debug("trap return {}", .{@intFromEnum(next_thread.id)});
+        std.log.debug("trap return {}", .{@backingInt(next_thread.id)});
     }
+}
+
+extern fn trapHandlerSupervisor() void;
+extern fn trapHandlerSupervisorPreScheduler() void;
+
+pub fn setupScheduler(idle_thread: *scheduler.Thread) void {
+    const stvec = TrapVectorBaseAddress.make(
+        @intFromPtr(&trapHandlerSupervisor),
+        TrapVectorBaseAddress.Mode.direct,
+    );
+
+    CSR.stvec.write(@bitCast(stvec));
+
+    asm volatile (""
+        :
+        : [_] "{tp}" (@intFromPtr(&idle_thread.thread_info)),
+    );
 }
 
 pub fn init() void {
     const stvec = TrapVectorBaseAddress.make(
-        @intFromPtr(&trapHandlerSupervisor),
+        @intFromPtr(&trapHandlerSupervisorPreScheduler),
         TrapVectorBaseAddress.Mode.direct,
     );
 

@@ -115,13 +115,13 @@ fn addToProcessSubdir(
     operations: *const vfs.FileSystemSkeleton.Operations,
 ) !void {
     var buff: [512]u8 = undefined;
-    const name = try std.fmt.bufPrint(&buff, "{}/{s}", .{ @intFromEnum(process.id), regular_name });
+    const name = try std.fmt.bufPrint(&buff, "{}/{s}", .{ @backingInt(process.id), regular_name });
     try self.create(name, process, operations);
 }
 
 pub fn addProcess(self: *ProcessFilesystem, process: *Process) !void {
     var buff: [128]u8 = undefined;
-    const dir_name = try std.fmt.bufPrint(&buff, "{}", .{@intFromEnum(process.id)});
+    const dir_name = try std.fmt.bufPrint(&buff, "{}", .{@backingInt(process.id)});
     // TODO: remove process subdir if it gets killed, decide what to do with open files
     self.createDirectory(dir_name) catch return;
     try self.addToProcessSubdir(process, "child_exitcode", &.{ .read = exitCodeRead });

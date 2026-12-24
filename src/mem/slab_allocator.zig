@@ -100,7 +100,7 @@ pub const SlabAllocator = struct {
             if (object_id == .end_of_list)
                 @panic("Slab should have free objects but the 'next list' is empty");
 
-            const object_id_int = @intFromEnum(object_id);
+            const object_id_int = @backingInt(object_id);
             // pop the head of the 'next list'
             const list = self.nextList(obj_per_slab);
             self.first_free_obj_idx = list[object_id_int];
@@ -141,7 +141,7 @@ pub const SlabAllocator = struct {
             // this way the most recently freed object will be the first to be allocated again,
             // increasing the chance that its in a loaded cacheline
             list[obj_id] = self.first_free_obj_idx;
-            self.first_free_obj_idx = @enumFromInt(obj_id);
+            self.first_free_obj_idx = @fromBackingInt(@intCast(obj_id));
             self.free_object_count += 1;
         }
 
@@ -221,9 +221,9 @@ pub const SlabAllocator = struct {
             slab_descriptor.free_object_count = self.objects_per_slab;
 
             // 'next list'
-            slab_descriptor.first_free_obj_idx = @enumFromInt(0);
+            slab_descriptor.first_free_obj_idx = @fromBackingInt(@intCast(0));
             const list = slab_descriptor.nextList(self.objects_per_slab);
-            for (0..list.len - 1) |i| list[i] = @enumFromInt(i + 1);
+            for (0..list.len - 1) |i| list[i] = @fromBackingInt(@intCast(i + 1));
             list[list.len - 1] = .end_of_list;
 
             self.unused_slabs.append(&slab_descriptor.list_node);

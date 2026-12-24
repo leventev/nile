@@ -69,7 +69,7 @@ const VirtioInput = struct {
     fn readEventBits(self: *VirtioInput, event: VirtioInputDevice.EventSelect) []const u8 {
         const device_config = self.virtio_device.device_base.asPtr(*VirtioInputDevice);
         device_config.select = .event_bits;
-        device_config.subselect = @intFromEnum(event);
+        device_config.subselect = @backingInt(event);
 
         return device_config.data.bitmap[0..device_config.size];
     }
@@ -257,8 +257,8 @@ fn softInterrupt(dev: *device.Device) void {
         switch (ev.event_type) {
             .key => {
                 input.addKeyEvent(.{
-                    .event_type = @enumFromInt(ev.value),
-                    .key = @enumFromInt(ev.code),
+                    .event_type = @fromBackingInt(@intCast(ev.value)),
+                    .key = @fromBackingInt(@intCast(ev.code)),
                 });
             },
             else => {},

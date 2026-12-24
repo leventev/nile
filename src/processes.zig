@@ -26,7 +26,7 @@ var process_cache: slab_allocator.ObjectCache(Process) = .{};
 fn nextProcessId() error{TooManyProcesses}!Process.Id {
     const process_id_int = processes_available.toggleFirstSet() orelse
         return error.TooManyProcesses;
-    return @enumFromInt(process_id_int);
+    return @fromBackingInt(@intCast(process_id_int));
 }
 
 pub fn spawnProcess(
@@ -167,14 +167,14 @@ pub fn dumpProcesses() void {
     var proc_ptr = running_processes;
     while (proc_ptr) |process| : (proc_ptr = process.next) {
         std.log.debug("  PID {} page table phys: 0x{x}", .{
-            @intFromEnum(process.id),
+            @backingInt(process.id),
             mm.virtualToPhysical(
                 .fromInt(@intFromPtr(process.root_page_table.entries)),
             ).int,
         });
         var thread_ptr = process.associated_threads;
         while (thread_ptr) |thread| : (thread_ptr = thread.purpose.general_user.process_list_next) {
-            std.log.debug("    TID {}", .{@intFromEnum(thread.id)});
+            std.log.debug("    TID {}", .{@backingInt(thread.id)});
         }
     }
 }
@@ -191,7 +191,7 @@ pub fn killCurrentProcess(exit_code: isize) void {
 
     const current_process = currentProcess();
 
-    if (@intFromEnum(current_process.id) == 0) {
+    if (@backingInt(current_process.id) == 0) {
         @panic("Trying to kill sentinel process");
     }
 
@@ -213,7 +213,7 @@ pub fn killCurrentProcess(exit_code: isize) void {
     arch.unmapAddressSpace(current_process.root_page_table);
     // TODO: TEST WHETHER THE ADDRESS SPACE IS CORRECTLY UNMAPPED
 
-    std.log.debug("PID {} killed with exit code: {}", .{ @intFromEnum(current_process.id), exit_code });
+    std.log.debug("PID {} killed with exit code: {}", .{ @backingInt(current_process.id), exit_code });
 
     process_cache.free(current_process);
 
@@ -223,7 +223,7 @@ pub fn killCurrentProcess(exit_code: isize) void {
     }
 
     process_count -= 1;
-    processes_available.set(@intFromEnum(current_process.id));
+    processes_available.set(@backingInt(current_process.id));
 }
 
 var empty_mount_table: vfs.MountTable = .{

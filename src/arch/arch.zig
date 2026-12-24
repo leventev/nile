@@ -104,3 +104,7 @@ pub const kernel_thread_default_status = switch (target) {
 pub const soft_irq_thread_default_status = switch (target) {
     Arch.riscv64 => riscv64.thread_default_status,
 };
+
+pub const setupScheduler = switch (target) {
+    Arch.riscv64 => riscv64.setupScheduler,
+};

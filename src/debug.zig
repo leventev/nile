@@ -33,7 +33,7 @@ pub fn init(gpa: std.mem.Allocator) void {
             break :blk start_ptr[0..size];
         };
 
-        dwarf.sections[@intFromEnum(@field(Dwarf.Section.Id, s))] = Dwarf.Section{
+        dwarf.sections[@backingInt(@field(Dwarf.Section.Id, s))] = Dwarf.Section{
             .data = data,
             .owned = false,
         };

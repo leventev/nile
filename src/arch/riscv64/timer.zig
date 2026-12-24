@@ -33,11 +33,11 @@ fn enable() void {
     const current_time = csr.time.read();
     const val = current_time + counter_cmp;
     sbi.setTimer(val);
-    trap.enableInterrupt(@intCast(@intFromEnum(trap.InterruptCode.supervisor_timer)));
+    trap.enableInterrupt(@intCast(@backingInt(trap.InterruptCode.supervisor_timer)));
 }
 
 fn disable() void {
-    trap.disableInterrupt(@intCast(@intFromEnum(trap.InterruptCode.supervisor_timer)));
+    trap.disableInterrupt(@intCast(@backingInt(trap.InterruptCode.supervisor_timer)));
 }
 
 fn readCounter() u64 {
@@ -45,7 +45,7 @@ fn readCounter() u64 {
 }
 
 pub fn tick() void {
-    trap.clearPendingInterrupt(@intFromEnum(trap.InterruptCode.supervisor_timer));
+    trap.clearPendingInterrupt(@backingInt(trap.InterruptCode.supervisor_timer));
     resetTimer();
     time.tick();
 }
